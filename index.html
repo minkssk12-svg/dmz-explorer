@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="author" content="민석쌤">
+<meta name="description" content="초등 4학년 도덕 수업용 웹앱: 비무장 지대, 평화와 생명의 땅을 지켜요 (만든 이: 민석쌤)">
+<title>DMZ 탐험대</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Jua&family=Gowun+Dodum&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<!-- DMZ 탐험대: 평화와 생명의 땅을 지켜라 · 만든 이: 민석쌤 -->
+<header class="top">
+  <button class="logo" data-act="go" data-v="start">🕊️ <span>DMZ 탐험대</span></button>
+  <nav class="tabs" id="tabs" aria-label="차시 이동"></nav>
+  <span class="who" id="who"></span>
+  <button class="tb" id="syncb" data-act="syncInfo">💾 기기 저장</button>
+  <button class="tb" id="mute" data-act="mute" aria-label="효과음 켜고 끄기">🔊</button>
+</header>
+<div id="demob" class="demob" hidden>🎬 교사 시연 모드예요. 이 기록은 학생 기록과 학급 점수에 더해지지 않아요. <button class="btn white sm" data-act="exitDemo">시연 끝내기</button></div>
+<main id="app"><p>불러오는 중…</p></main>
+<div id="modal"></div>
+<div id="toast"></div>
+<script src="js/config.js"></script>
+<script src="js/data.js"></script>
+<script src="js/worldgrid.js"></script>
+<script src="js/core.js"></script>
+<script src="js/explore.js"></script>
+<script src="js/lab.js"></script>
+<script src="js/course.js"></script>
+<script src="js/missions.js"></script>
+<script src="js/classroom.js"></script>
+<script src="js/teacher.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
