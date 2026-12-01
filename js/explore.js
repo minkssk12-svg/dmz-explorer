@@ -436,5 +436,5 @@ Screens.explore = {
   },
   leave() { clearInterval(obsTimer); scope = null; if (fog && st()) { st().l1.fog = fog.join(''); st().l1.pos = { x: Math.round(P.x), y: Math.round(P.y) }; Store.save(true); } }
 };
-window.__explore = { blocked, PIECES, TRAIL, GORAL, ITEMS, CAMP, setPos: (x, y) => { P.x = x; P.y = y; reveal(x, y); } };
+window.__explore = { blocked, PIECES, TRAIL, GORAL, ITEMS, CAMP, setPos: (x, y) => { P.x = x; P.y = y; reveal(x, y); }, pos: () => [Math.round(P.x), Math.round(P.y)] };
 })();

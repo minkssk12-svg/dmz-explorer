@@ -14,13 +14,37 @@ function header() {
   $('#tabs').innerHTML = st && !teacherView ? NAV.map(([k, n, l]) => `<button class="tab ${k === s ? 'on' : ''}" data-act="go" data-v="${k}">${l ? `<small>${l}</small>` : ''}${n}</button>`).join('') : '';
   $('#who').innerHTML = teacherView ? '🧑‍🏫 교사 화면' : st ? (st.demo ? '🎬 시연 모드' : `${st.cls}반 ${st.no}번 ${esc(st.nick || '')}`) : '';
   const sb = $('#syncb');
-  sb.textContent = Sync.mode === 'server' ? (Sync.online ? '🟢 실시간 연동' : '🟠 다시 연결 중') : '💾 기기 저장';
+  const ss = Sync.saveState(); sb.textContent = Sync.mode === 'server' ? (!Sync.online ? '🟠 다시 연결 중' : ss === 'failed' ? '🔴 저장 실패 · 다시 보내는 중' : ss === 'pending' ? '🟡 저장 대기' : '🟢 저장 완료') : '💾 기기 저장';
   sb.title = Sync.mode === 'server' ? (Sync.online ? '여러 기기와 실시간으로 연결되어 있어요' : '연결이 끊겼어요. 기록은 이 기기에 저장되고, 연결되면 자동으로 보내요.') : '이 기기에만 저장돼요. 결과 코드로 선생님께 보내요.';
   $('#mute').textContent = SFX.on ? '🔊' : '🔇';
   $('#demob').hidden = !(st && st.demo);
+  $('#todob').hidden = !st || teacherView || s0 === 'start';
   document.body.classList.toggle('demo', !!(st && st.demo));
 }
 window.header = header;
+/* 지금 해야 할 필수 활동 / 선택 활동 / 다음 추천 활동 */
+function todoInfo(st) {
+  const lv = Klass.level(st.cls), sp = id => find('spots', id), req = [], opt = []; let next = null;
+  if (!V.l1(st, lv)) {
+    lv.spots.filter(id => !st.l1.acts[id]).forEach(id => req.push(`1차시 · ${sp(id).ic} ${sp(id).n} 탐험`));
+    const left = V.l1Need(lv).filter(id => !st.l1.found.includes(id)); if (left.length) req.push(`1차시 · 꼭 찾을 생물 ${left.length}종 더`);
+    const pc = lv.pieces.filter(i => !st.l1.pieces.includes(i)).length; if (pc) req.push(`1차시 · 평화 이야기 조각 ${pc}개 더`);
+    if (V.l1Ready(st, lv) && !st.l1.done) req.push('1차시 · 평화 전망대에서 탐험 마무리'); next = 'explore';
+    opt.push('도감의 다른 생물 더 찾기');
+  } else if (!V.l2(st, lv)) { V.l2Missing(st, lv).forEach(x => req.push('2차시 · ' + x)); if (!V.l2Missing(st, lv).length && !st.l2.reg) req.push('2차시 · 로봇 등록하기'); next = 'lab'; if (!lv.course) opt.push('종합 시험장 (이번 수업에서는 선택)'); }
+  else { Submit.canSubmit(st).forEach(x => req.push('3차시 · ' + x)); next = req.length ? 'control' : st.submittedVer ? 'end' : 'control';
+    if (!req.length && !st.submittedVer) req.push('3차시 · 관제센터에서 제출하기');
+    const rq = V.reqMissions(st, lv); D.missions.filter(m => !rq.includes(m.id) && !V.misValid(st, m.id)).forEach(m => opt.push(`${m.ic} ${m.n} (선택 미션)`));
+    if (st.submittedVer && !(st.reflect.q1 && st.promise)) req.push('마무리 · 성찰과 평화 실천 약속 쓰기'); }
+  return { req, opt, next };
+}
+window.todoInfo = todoInfo;
+A.todo = () => { const st = Store.st; if (!st) return; const t = todoInfo(st);
+  modal(`<h2>🧭 지금 할 일</h2><div class="${t.req.length ? 'infobox' : 'ok'}"><b>⭐ 꼭 해야 할 활동</b>${t.req.length ? `<ul class="list">${t.req.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : '<p>필수 활동을 모두 마쳤어요! 🎉</p>'}</div>
+  ${t.opt.length ? `<div class="panel" style="margin-top:8px"><b>➕ 시간이 남으면 (선택 활동)</b><ul class="list">${t.opt.slice(0, 5).map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}
+  <p class="tip">수업이 끝나도 기록은 남아요. 다음 시간에 같은 반·번호로 들어오면 이어서 해요.</p>
+  <div class="row end"><button class="btn white" data-act="close">닫기</button>${t.next ? `<button class="btn green" data-act="todoGo" data-v="${t.next}">다음 추천 활동으로 ▶</button>` : ''}</div>`); };
+A.todoGo = v => { closeModal(); go(v); };
 function lessonOf(name) { if (name.startsWith('m-')) return 3; if (name === 'course') return 2; const n = NAV.find(x => x[0] === name); return n ? n[3] : 0; }
 
 function render() {
@@ -97,6 +121,7 @@ Screens.start = {
 
 /* ---------- 공통 버튼 동작 ---------- */
 Object.assign(A, {
+  doSwitchStale: () => { closeModal(); Store.logout(); go('start'); },
   go: v => { SFX.play('click'); go(v); },
   reload: () => render(),
   ovclose: (v, el, e) => { if (e.target === el && !el.querySelector('[data-lock]')) closeModal(); },
@@ -111,7 +136,13 @@ Object.assign(A, {
     const jc = $('#joinc') ? $('#joinc').value.trim() : '';
     if ($('#joinc')) { const ok = await Sync.checkJoin(cls, jc); if (ok === false) { SFX.play('fail'); toast('학급 입장 코드가 달라요. 선생님께 다시 물어봐요.'); return; } Sync.setJoin(cls, jc); }
     const local = Store.local(cls, no);
-    if (local) { Store.use(local); local.nick = nick; local.hero = heroPick; Store.save(true); return enter(); }
+    if (local) {
+      if (Sync.mode === 'server') {   // 서버에 더 최근 기록이 있는지 먼저 확인해요
+        const r = await Sync.restore(cls, no, '', local.token);
+        if (r.error && /resume/.test(r.error)) return askResume(cls, no, local, true);
+        if (r.state && ((r.state.ver || 0) > (local.ver || 0) || ((r.state.ver || 0) === (local.ver || 0) && (r.state.updated || 0) !== (local.updated || 0) && JSON.stringify(r.state.missions) !== JSON.stringify(local.missions)))) return askNewer(local, migrate(r.state), nick);
+      }
+      Store.use(local); local.nick = nick; local.hero = heroPick; Store.save(true); return enter(); }
     const fresh = newStudent(cls, no, nick); fresh.hero = heroPick;
     if (Sync.mode === 'server') {
       const r = await Sync.restore(cls, no, '', fresh.token);
@@ -127,7 +158,15 @@ Object.assign(A, {
   exitDemo: () => { Store.logout(); go('teacher'); }
 });
 function enter() { Roles.recheck(Store.st); const st = Store.st, lv = Klass.level(st.cls); SFX.play('ok'); go(V.l1(st, lv) ? (st.l2.reg ? 'control' : 'lab') : 'explore'); }
-function askResume(cls, no, fresh) {
+function askNewer(local, server, nick) {
+  const same = (server.ver || 0) === (local.ver || 0);
+  modal(`<h2>☁️ ${same ? '서버 기록과 이 기기 기록이 달라요' : '서버에 더 최근 기록이 있어요'}</h2><p>서버 기록: ${new Date(server.updated || 0).toLocaleString('ko-KR')} · 이 기기 기록: ${new Date(local.updated || 0).toLocaleString('ko-KR')}</p>
+  <p class="tip">다른 기기에서 이어 했다면 <b>서버 기록</b>을 불러와요. 잘 모르겠으면 선생님께 여쭤봐요.</p>
+  <div class="row end"><button class="btn white" data-act="useLocal">이 기기 기록으로 계속</button><button class="btn green" data-act="useServer">서버 기록 불러오기 (추천)</button></div>`, '', true);
+  A.useServer = () => { closeModal(); server.token = local.token; Store.use(server); Store.st.nick = nick || server.nick; Store.st.hero = heroPick; Store.save(true); toast('☁️ 최신 기록을 불러왔어요!'); enter(); };
+  A.useLocal = () => { closeModal(); local.ver = Math.max(local.ver || 0, server.ver || 0) + 1; Store.use(local); Store.st.hero = heroPick; Store.save(true); toast('이 기기 기록으로 계속해요. 서버 기록을 이 기록으로 바꿔요.', 3500); enter(); };
+}
+function askResume(cls, no, fresh, hasLocal) {
   modal(`<h2>${cls}반 ${no}번 기록이 이미 있어요</h2><p>다른 기기에서 하던 기록이에요. <b>이어하기 코드</b>(5글자)를 넣으면 이어서 할 수 있어요. 코드를 모르면 선생님께 말씀드려요.</p>
   <input id="rescode" maxlength="5" autocomplete="off" style="text-transform:uppercase" placeholder="예: K7P2M"><p class="tip" id="reserr"></p>
   <div class="row end"><button class="btn white" data-act="close">취소</button><button class="btn green" data-act="doResume">이어 하기</button></div>`);
@@ -140,11 +179,14 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#modal
 addEventListener('hashchange', () => { closeModal(); render(); });
 document.addEventListener('sprites', () => { if (!document.body.classList.contains('play') && !$('.ending') && !$('#modal').innerHTML && !TEACHER_SCREENS.includes(curName) && curName !== 'start') rerender(); });
 Sync.on(t => {
-  if (t === 'stale') toast('☁️ 다른 기기에 더 최근 기록이 있어요. 이어하기 코드로 다시 들어오면 최신 기록을 불러와요.', 5000);
+  if (t === 'stale') modal(`<h2>☁️ 다른 기기에 더 최근 기록이 있어요</h2><p>이 기기의 오래된 기록이 최신 기록을 덮어쓰지 않도록 저장을 멈췄어요. 처음 화면으로 가서 같은 번호로 다시 들어오면 최신 기록을 불러올 수 있어요.</p><div class="row end"><button class="btn green" data-act="doSwitchStale">처음 화면으로</button></div>`);
+  if (t === 'badno') toast('⚠️ 선생님이 정한 학급 인원보다 큰 번호라 저장되지 않아요. 번호를 확인해요.', 5000);
   if (t === 'token') toast('⚠️ 이 번호는 다른 기기에서 쓰고 있어요. 이어하기 코드로 들어오거나 선생님께 말씀드려요.', 5000);
   if (t === 'join') toast('⚠️ 학급 입장 코드가 바뀌었어요. 처음 화면에서 다시 들어와요.', 5000);
   if (t === 'status') header();
-  if (t === 'settings' && Store.st && !Store.st.demo) Roles.recheck(Store.st);
+  if (t === 'settings' && Store.st && !Store.st.demo) {   // 선생님이 설정을 바꾸면 인원·역할·난이도·잠금을 다시 확인해요
+    Roles.recheck(Store.st); Store.save(true);
+    if (Store.st.no > (+Klass.settings(Store.st.cls).size || 40)) toast('⚠️ 선생님이 정한 학급 인원보다 큰 번호예요. 번호를 확인해요.', 5000); }
   if (t === 'settings' && !TEACHER_SCREENS.includes(curName) && !document.body.classList.contains('play')) render();
 });
 

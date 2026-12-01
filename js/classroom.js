@@ -26,12 +26,17 @@ const ClassData = window.ClassData = {
    · 학생 1명이 학급 게이지에 더하는 추가 점수는 최대 2점 → 몇 명만으로는 목표에 못 닿아요
    · 모든 필요 인원이 필수 활동만 마쳐도 게이지가 정확히 100%가 돼요 */
 function progress(cls, list) {
-  const set = Klass.settings(cls), lv = D.levels[set.level] || D.levels.basic, absent = set.absent || [];
-  const size = Math.max(1, +set.size || 1), eff = Math.max(1, size - absent.length), needed = Math.max(1, Math.ceil(eff * set.part / 100));
-  const members = Object.values(list).filter(s => !s.demo && !absent.includes(s.no));
-  const full = s => s.submitted && s.stage && s.stage.l1 && s.stage.l2 && s.stage.l3 && (!s.level || s.level === set.level);   // 수업 분량이 바뀌면 학생 기록이 새 기준으로 다시 저장될 때까지 기다려요
+  const set = Klass.settings(cls), lv = Klass.level(cls), lkey = Klass.lkey(cls), absent = (set.absent || []).map(Number);
+  const size = Math.max(1, +set.size || 1), eff = Math.max(1, size - absent.filter(n => n >= 1 && n <= size).length), needed = Math.max(1, Math.ceil(eff * set.part / 100));
+  // 지금 학급의 1번~학급 인원 번호만, 결석·시연 제외, 같은 번호는 가장 최근 기록 하나만 집계해요
+  const byNo = {};
+  Object.values(list || {}).forEach(s => { const no = +s.no; if (!s || s.demo || (s.cls != null && +s.cls !== +cls) || !(no >= 1 && no <= size) || absent.includes(no)) return;
+    const prev = byNo[no]; if (!prev || (s.ver || 0) > (prev.ver || 0) || ((s.ver || 0) === (prev.ver || 0) && (s.updated || 0) > (prev.updated || 0))) byNo[no] = s; });
+  const members = Object.values(byNo);
+  const reqOk = s => { const r = D.roles[s.role]; return !!r && r.missions.slice(0, lv.req).every(id => s.missions && s.missions[id] && s.missions[id].ok); };
+  const full = s => s.submitted && s.stage && s.stage.l1 && s.stage.l2 && s.stage.l3 && s.level === lkey && reqOk(s);   // 이전 수업 설정으로 만든 기록은 새 기준으로 다시 저장될 때까지 기다려요
   const done = members.filter(full), coreEach = 3 + lv.req;
-  const peace = done.reduce((a, s) => a + Math.max(0, s.classP || 0), 0), life = done.reduce((a, s) => a + Math.max(0, s.classL || 0), 0);
+  const cap = v => clamp(+v || 0, 0, coreEach + 2), peace = done.reduce((a, s) => a + cap(s.classP), 0), life = done.reduce((a, s) => a + cap(s.classL), 0);
   const goalP = needed * coreEach, goalL = needed * coreEach;
   const roles = Object.fromEntries(Object.keys(D.roles).map(k => { const as = members.filter(s => s.role === k).length, need = as ? Math.max(1, Math.ceil(as * set.part / 100)) : 0, d = done.filter(s => s.role === k).length;
     const cover = !as && (set.cover || {})[k];   // 빈 역할: 교사가 대체 활동(공동 활동)을 확인하면 채워져요
@@ -144,11 +149,11 @@ A.ending = () => {
   const gen = (A.ending.gen = (A.ending.gen || 0) + 1), T = (f, ms) => Life.timeout(() => { if (A.ending.gen === gen && document.body.contains(el)) f(); }, ms);
   // 로봇은 완료한 모든 학생 것을 6대씩 차례로 보여 줘요
   const parade = (ms) => { const per = 6, pages = Math.max(1, Math.ceil(robots.length / per)), each = Math.max(700, Math.min(1600, ms / pages));
-    for (let p = 0; p < pages; p++) T(() => { const e = $('#endRobots'); if (e) e.innerHTML = robots.slice(p * per, p * per + per).map(s => `<div class="er">${robotHTML(s.robot)}<small>${esc(s.robot.name || s.nick)}</small></div>`).join('') + (pages > 1 ? `<small class="erpage">${p + 1}/${pages}</small>` : ''); }, p * each);
+    for (let p = 0; p < pages; p++) T(() => { const e = $('#endRobots'); if (e) e.innerHTML = robots.slice(p * per, p * per + per).map(s => `<div class="er">${robotHTML(s.robot)}<small><b>${esc(s.robot.name || '이름 없는 로봇')}</b><br>${D.roles[s.role] ? D.roles[s.role].ic + ' ' + D.roles[s.role].n : ''}</small></div>`).join('') + (pages > 1 ? `<small class="erpage">${p + 1}/${pages}</small>` : ''); }, p * each);
     return pages * each; };
   const last = () => { if (!document.body.contains(el)) return; $('#endScene').innerHTML = scene(R(1)); const f = $('#endFinal'); if (f) f.classList.add('on'); $('#endRobots').innerHTML = '';
     $('#endText').innerHTML = `<h2>🎉 ${cls}반 DMZ 공동 수호 작전 성공!</h2><h3>🤝 우리들의 평화 실천 약속</h3>${promises.map(p => `<p>${p}</p>`).join('') || '<p>“서로 존중하고 생명을 아끼겠습니다.”</p>'}<p class="note">우리가 꿈꾸는 미래의 가상 DMZ예요.</p>
-    <div class="row center"><button class="btn green" data-act="endCert">📜 우리 반 DMZ 수호 인증서</button><button class="btn white" data-act="ending">🔁 다시 보기</button></div>`; const sk = $('#endSkipB'); if (sk) sk.remove(); };
+    <div class="row center"><button class="btn green" data-act="endCert">📜 우리 반 DMZ 수호 인증서</button>${onBoard || !Store.st ? '' : '<button class="btn blue" data-act="endReflect">🪞 성찰하러 가기</button>'}<button class="btn white" data-act="ending">🔁 다시 보기</button></div>`; const sk = $('#endSkipB'); if (sk) sk.remove(); };
   A.endSkip = () => { A.ending.gen++; last(); };
   let t = 2200;
   T(() => { $('#endScene').innerHTML = scene(R(.5)); $('#endText').innerHTML = '<h2>🌱 우리 반의 활동으로 자연이 살아나요</h2>'; }, t); t += 2600;
@@ -159,6 +164,7 @@ A.ending = () => {
 };
 A.endClose = () => { A.ending.gen = (A.ending.gen || 0) + 1; const e = $('.ending'); if (e) e.remove(); };
 A.endCert = () => { A.endClose(); go('cert'); };
+A.endReflect = () => { A.endClose(); go('end'); };
 
 /* ---------- 인증서 ---------- */
 Screens.cert = {

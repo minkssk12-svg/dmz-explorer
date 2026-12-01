@@ -31,7 +31,7 @@ A.repair = v => { if (v === '1') { Run.repaired = true; closeModal(); SFX.play('
 function record(id, res) {
   const m = st().missions[id] || { tries: 0 };
   m.tries++; m.last = res.ok ? '성공' : '재도전';
-  if (res.ok) Object.assign(m, { ok: true, safe: res.safe || (m.ok && m.sig === V.misSig(st(), id) && m.safe), bonus: res.bonus || 'l', vals: res.vals, coop: res.coop, sig: V.misSig(st(), id), at: Date.now() });
+  if (res.ok) Object.assign(m, { ok: true, safe: res.safe || (m.ok && m.sig === V.misSig(st(), id) && m.safe), bonus: res.bonus || 'l', vals: res.vals, coop: res.coop, coopKind: res.coopKind || (res.coop ? 'virtual' : ''), partner: res.partner || null, sig: V.misSig(st(), id), at: Date.now() });
   st().missions[id] = m;
   if (res.ok && res.coop) st().helps = (st().helps || 0) + 1;
   Store.save();
@@ -41,8 +41,8 @@ function finish(id, ok, info) {
   if (ok && Run.violation && !Run.repaired) ok = false;
   Run.over = true;
   const mis = find('missions', id), safe = Run.safe, vals = [...new Set(info.vals || [])];
-  if (Run.coop) vals.push('coop'); if (safe) vals.push('care');
-  record(id, { ok, safe, bonus: info.bonus, vals, coop: Run.coop });
+  if (Run.coop && !vals.includes('coop')) vals.push('coop'); if (safe && !vals.includes('care')) vals.push('care');
+  record(id, { ok, safe, bonus: info.bonus, vals, coop: Run.coop, coopKind: info.coopKind, partner: info.partner });
   SFX.play(ok ? 'ok' : 'fail');
   modal(`<div class="center"><div class="bigemoji pop">${ok ? (safe ? '🏅' : '🙂') : '🔄'}</div><h2>${ok ? mis.n + ' 성공!' : '다시 도전해 봐요'}</h2>
   <div class="${ok ? 'ok' : 'warnbox'}" style="text-align:left">${info.msg}${Run.unsafe.length ? `<br>🛡️ ${Run.unsafe.join('<br>🛡️ ')}` : ''}</div>
@@ -76,12 +76,39 @@ function setupCanvas(I) {
     Life.raf(loop); };
   Life.raf(loop);
 }
+/* 간단한 길 찾기: 40px 칸 지도에서 장애물(큰 바위·나무 줄기)을 피해 BFS로 다음 경유점을 골라요 */
+const GRID = 40;
+function freeAt(x, y) { return !(Run.blocks || []).some(o => Math.hypot(x - o.x, y - o.y) < o.r + 26); }
+function freeNear(p) {   // 목표가 바위·나무 안이면 가장 가까운 빈 자리로 옮겨요
+  if (freeAt(p.x, p.y)) return p;
+  for (let r = 20; r <= 240; r += 20) for (let k = 0; k < 16; k++) { const a = k / 16 * 6.283, q = { x: clamp(p.x + Math.cos(a) * r, 40, VW - 40), y: clamp(p.y + Math.sin(a) * r, (Run.minY || 60) + 10, VH - 30) }; if (freeAt(q.x, q.y)) return q; }
+  return p;
+}
+function lineFree(a, b) { const n = Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / 12); for (let i = 1; i <= n; i++) { const t = i / n; if (!freeAt(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t)) return false; } return true; }
+function pathTo(from, to) {
+  const W = Math.ceil(VW / GRID), H = Math.ceil(VH / GRID), id = (c, r) => r * W + c, cx = x => clamp(Math.floor(x / GRID), 0, W - 1), cy = y => clamp(Math.floor(y / GRID), 0, H - 1);
+  const ok = (c, r) => c >= 0 && r >= 0 && c < W && r < H && freeAt(c * GRID + GRID / 2, r * GRID + GRID / 2);
+  const s0 = id(cx(from.x), cy(from.y)), g0 = id(cx(to.x), cy(to.y)), prev = new Map([[s0, -1]]), q = [s0];
+  while (q.length) { const cur = q.shift(); if (cur === g0) break; const c = cur % W, r = Math.floor(cur / W);
+    [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]].forEach(([dc, dr]) => { const n = id(c + dc, r + dr); if (!prev.has(n) && c + dc >= 0 && r + dr >= 0 && c + dc < W && r + dr < H && (n === g0 || (ok(c + dc, r + dr) && (!dc || !dr || (ok(c + dc, r) && ok(c, r + dr)))))) { prev.set(n, cur); q.push(n); } }); }
+  if (!prev.has(g0)) return null;
+  const pts = []; for (let k = g0; k !== -1; k = prev.get(k)) pts.unshift({ x: (k % W) * GRID + GRID / 2, y: Math.floor(k / W) * GRID + GRID / 2 });
+  pts[pts.length - 1] = { x: to.x, y: to.y }; return pts;
+}
+function navTarget(bot, target) {   // 장애물이 있으면 경로의 다음 점, 없으면 목표 그대로
+  if (!Run.blocks || !target || lineFree(bot, target)) { Run.path = null; return target; }
+  const key = Math.round(target.x / 20) + ':' + Math.round(target.y / 20);
+  if (!Run.path || Run.pathKey !== key) { Run.path = pathTo(bot, target) || [target]; Run.pathKey = key; }
+  while (Run.path.length > 1 && (Math.hypot(Run.path[0].x - bot.x, Run.path[0].y - bot.y) < 22 || lineFree(bot, Run.path[1]))) Run.path.shift();
+  return Run.path[0];
+}
 function moveBot(bot, dt, terr, target, mult = 1) {
   const m = mv(); let v;
+  if (Run.mode === 'auto' && target && !m.bird) target = navTarget(bot, target);
   if (Run.mode === 'auto' && target) { const dx = target.x - bot.x, dy = target.y - bot.y, d = Math.hypot(dx, dy); v = d < 6 ? { x: 0, y: 0 } : { x: dx / d, y: dy / d }; }
   else v = Run.mode === 'manual' ? Input.vec() : { x: 0, y: 0 };
   const sp = 230 * (m.speed[terr(bot.x, bot.y)] || .6) * mult;
-  bot.x = clamp(bot.x + v.x * sp * dt, 30, VW - 30); bot.y = clamp(bot.y + v.y * sp * dt, 60, VH - 20); bot.mv = !!(v.x || v.y);
+  bot.x = clamp(bot.x + v.x * sp * dt, 30, VW - 30); bot.y = clamp(bot.y + v.y * sp * dt, Run.minY || 60, VH - 20); bot.mv = !!(v.x || v.y);
   // 배경 그림의 큰 바위·나무에는 들어갈 수 없어요 (날개는 위로 날아 지나가요)
   if (Run.blocks && !m.bird) Run.blocks.forEach(o => { const dx = bot.x - o.x, dy = bot.y - o.y, d = Math.hypot(dx, dy), r = o.r + 22; if (d < r) { const k = d || 1; bot.x = o.x + dx / k * r; bot.y = o.y + dy / k * r; } });
   if (bot.mv && m.battery) { Run.bat = Math.max(0, (Run.bat ?? 100) - m.drain * dt * .6); }
@@ -193,16 +220,18 @@ A.m1 = v => {
 /* ===== ② 하천 정화 작전 ===== */
 const TRASH = [{ k: 'plastic', ic: '🧴', p: 'bottle', n: '플라스틱 병' }, { k: 'can', ic: '🥫', p: 'can', n: '캔' }, { k: 'glass', ic: '🍾', p: 'glass', n: '유리병' }, { k: 'vinyl', ic: '🛍️', p: 'vinyl', n: '비닐봉지' }];
 const BINS = [{ k: 'plastic', n: '플라스틱', p: 'binBlue' }, { k: 'can', n: '캔', p: 'binGreen' }, { k: 'glass', n: '유리', p: 'binYellow' }, { k: 'vinyl', n: '비닐', p: 'binRed' }];
+/* 하천 그림의 큰 바위 (1200×700 좌표) */
+const M2_BLOCKS = [{ x: 290, y: 232, r: 48 }, { x: 405, y: 258, r: 36 }, { x: 1050, y: 250, r: 40 }, { x: 105, y: 630, r: 70 }, { x: 1125, y: 625, r: 70 }, { x: 370, y: 580, r: 34 }];
 const M2 = {
   bgKey: 'river',
   intro: ['물결 따라 떠내려가는 쓰레기를 모아요. 집게팔이 닿으면 주워요.', '🌿 초록 수초 밭과 🐟 물고기 떼를 피해서 움직여요.', '많이 줍는 것보다 생태계를 다치지 않게 하는 것이 더 중요해요.'],
   init() {
-    const items = []; for (let i = 0; i < 8; i++) items.push({ ...TRASH[i % 4], x: 120 + i * 135, y: 300 + (i * 47) % 130, ph: i, vx: 26 + (i % 3) * 8 });
-    Object.assign(Run, { bot: { x: 720, y: 650 }, items, got: [], reed: 0, fishHit: 0, helper: null, phase: 'collect', claw: null, hold: {},
-      reeds: [{ x: 150, y: 175, w: 120, h: 80 }, { x: 885, y: 160, w: 115, h: 90 }, { x: 10, y: 440, w: 220, h: 100 }, { x: 530, y: 480, w: 100, h: 60 }, { x: 810, y: 450, w: 240, h: 95 }],   // 그림 속 부들·수초 자리
-      fish: [{ x: 400, y: 330, vx: 60 }, { x: 850, y: 405, vx: -50 }], inReed: false, inFish: [false, false] });
+    const items = []; for (let i = 0; i < 8; i++) items.push({ ...TRASH[i % 4], x: 120 + i * 135, y: 300 + (i * 47) % 200, ph: i, vx: 26 + (i % 3) * 8 });
+    Object.assign(Run, { minY: 175, blocks: M2_BLOCKS, bot: { x: 560, y: 650 }, items, got: [], reed: 0, fishHit: 0, helper: null, phase: 'collect', claw: null, hold: {},
+      reeds: [{ x: 100, y: 175, w: 150, h: 85 }, { x: 740, y: 165, w: 150, h: 105 }, { x: 0, y: 420, w: 230, h: 170 }, { x: 1070, y: 420, w: 130, h: 160 }, { x: 800, y: 445, w: 260, h: 75 }],   // 그림 속 부들·연잎 자리 (river-cleanup 1600×900 기준)
+      fish: [{ x: 400, y: 330, vx: 60 }, { x: 650, y: 470, vx: -50 }], inReed: false, inFish: [false, false] });
   },
-  terr: (x, y) => (y > 255 && y < 505) ? 'mud' : 'flat',   // 물길(그림의 y 250~500)은 느려요
+  terr: (x, y) => (y > 270 && y < 545) ? 'mud' : 'flat',   // 물길(그림의 y 270~540)은 느려요
   side() {
     if (Run.phase === 'sort') return M2.sortView();
     return `${modeBtns()}${checklist([[`쓰레기 모으기 ${Run.got.length}/8`, Run.got.length === 8], [`수초 지키기 (밟음 ${Run.reed}/2)`, Run.reed <= 2], [`물고기 지키기 (놀람 ${Run.fishHit}/2)`, Run.fishHit <= 2]])}
@@ -213,8 +242,8 @@ const M2 = {
     <div class="dgrid" style="grid-template-columns:repeat(2,1fr)">${BINS.map(b => `<button class="abtn bin" data-act="m2bin" data-v="${b.k}">${propHTML(b.p, 46, '♻️')} ${b.n}</button>`).join('')}</div>`; },
   update(dt, t) {
     if (Run.phase !== 'collect') return;
-    Run.items.forEach(it => { if (!it.got) { it.x += it.vx * dt * (.8 + .3 * Math.sin(t * .7 + it.ph)); it.y = clamp(it.y + Math.sin(t * 1.4 + it.ph) * 14 * dt, 290, 455); if (it.x > VW + 30) it.x = -30; /* 물길을 따라 흘러가요 */ } });
-    Run.fish.forEach(f => { f.x += f.vx * dt; if (f.x < 60 || f.x > 1080) f.vx *= -1; f.y = clamp(f.y, 300, 440); });   // 물고기는 물 밖으로 나가지 않아요
+    Run.items.forEach(it => { if (!it.got) { it.x += it.vx * dt * (.8 + .3 * Math.sin(t * .7 + it.ph)); it.y = clamp(it.y + Math.sin(t * 1.4 + it.ph) * 14 * dt, 295, 520); if (it.x > VW + 30) it.x = -30; /* 물길을 따라 흘러가요 */ } });
+    Run.fish.forEach(f => { f.x += f.vx * dt; if (f.x < 60 || f.x > 1080) f.vx *= -1; f.y = clamp(f.y, 300, 500); });   // 물고기는 물 밖으로 나가지 않아요
     const b = Run.bot, m = mv();
     moveBot(b, dt, M2.terr, Run.mode === 'auto' ? M2.auto() : null, (Run.bat ?? 100) > 0 ? 1 : .3);
     const inR = Run.reeds.some(r => b.x > r.x && b.x < r.x + r.w && b.y - 20 > r.y && b.y - 20 < r.y + r.h);
@@ -269,14 +298,14 @@ A.m2bin = k => {
 
 /* ===== ③ 산불 조기 발견 — 숲을 돌아다니며 단서를 모아요 ===== */
 /* 산불 배경 그림의 큰 나무 줄기 (1200×700 좌표) */
-const M3_BLOCKS = [{ x: 200, y: 285, r: 34 }, { x: 525, y: 185, r: 30 }, { x: 345, y: 415, r: 26 }, { x: 80, y: 495, r: 30 }, { x: 852, y: 535, r: 28 }, { x: 1112, y: 462, r: 32 }, { x: 1165, y: 140, r: 26 }];
-const FIRE_SPOTS = [{ x: 300, y: 180 }, { x: 900, y: 160 }, { x: 1020, y: 540 }, { x: 560, y: 420 }, { x: 200, y: 560 }];
+const M3_BLOCKS = [{ x: 55, y: 430, r: 72 }, { x: 230, y: 330, r: 26 }, { x: 1030, y: 330, r: 26 }, { x: 1150, y: 320, r: 30 }, { x: 125, y: 565, r: 80 }, { x: 535, y: 465, r: 42 }, { x: 1085, y: 455, r: 80 }, { x: 912, y: 392, r: 34 }, { x: 420, y: 540, r: 32 }, { x: 345, y: 640, r: 36 }];   // wildfire-forest 큰 나무 줄기·바위
+const FIRE_SPOTS = [{ x: 300, y: 400 }, { x: 650, y: 370 }, { x: 930, y: 470 }, { x: 330, y: 580 }, { x: 1080, y: 590 }];   // 숲 바닥(wildfire-forest 1600×900 기준)
 const M3 = {
   bgKey: 'fire',
   intro: ['숲을 돌아다니며 센서로 단서를 모아요. 🌡️ 열 감지는 뜨거운 곳, 💨 공기질 감지는 연기를 알려 줘요.', '센서 하나로는 확실하지 않아요. 햇볕에 달궈진 바위, 안개처럼 헷갈리는 것도 있어요.', '의심 지점을 기록하고, 불에서 떨어진 안전한 곳에서 관제센터에 신고해요. 로봇이 직접 불을 끄지는 않아요.'],
   init() {
     const sh = FIRE_SPOTS.slice().sort(() => Math.random() - .5);
-    Object.assign(Run, { blocks: M3_BLOCKS, bot: { x: 600, y: 660 }, fire: sh[0], rock: sh[1], fog: sh[2], recs: [], tempHelp: 0, wp: 0, reported: false,
+    Object.assign(Run, { minY: 330, blocks: M3_BLOCKS, bot: { x: 640, y: 660 }, fire: sh[0], rock: sh[1], fog: sh[2], recs: [], tempHelp: 0, wp: 0, reported: false,
       trees: Array.from({ length: 34 }, (_, i) => ({ x: (i * 211) % 1150 + 30, y: (i * 137) % 560 + 80 })).filter(p => FIRE_SPOTS.every(f => Math.hypot(f.x - p.x, f.y - p.y) > 90)) });
   },
   canHeat: () => !!rangeFor('fire') || Run.tempHelp > 0, canSmoke: () => R().sensors.includes('air') || Run.tempHelp > 0, cam: () => R().sensors.includes('camera'),
@@ -315,9 +344,10 @@ const M3 = {
     if (!Run.autoRec && (rd.temp || 0) > 40 && (rd.smoke ?? 0) > 20) { Run.autoRec = true; Run.autoNear = false; logm('📡 온도와 연기가 함께 높아요! 단서가 가장 강한 곳을 확인해요.'); }
     if (Run.autoRec && !Run.autoNear) { const dF = Math.hypot(Run.fire.x - Run.bot.x, Run.fire.y - Run.bot.y), ang = Math.atan2(Run.bot.y - Run.fire.y, Run.bot.x - Run.fire.x), near = { x: Run.fire.x + Math.cos(ang) * 130, y: Run.fire.y + Math.sin(ang) * 130 };
       if (dF > 150) return near; Run.autoNear = true; if (r.acts.includes('record') || r.acts.includes('observe')) A.m3('rec'); else logm('❓ 규칙에 “위치 기록하기”가 없어 기록하지 않았어요.'); }
-    if (Run.autoRec && !Run.reported) { let ax = Run.fire.x + (Run.bot.x > Run.fire.x ? 200 : -200); if (ax < 60 || ax > VW - 60) ax = Run.fire.x + (ax < 60 ? 200 : -200); const away = { x: ax, y: clamp(Run.fire.y + 60, 80, VH - 40) };   // 화면 안의 안전한 신고 지점
+    if (Run.autoRec && !Run.reported) { const F = Run.fire, side = Run.bot.x > F.x ? 1 : -1, cand = [[200 * side, 60], [200 * side, -40], [-200 * side, 60], [0, 200], [150 * side, 150], [-150 * side, 150]].map(([dx, dy]) => ({ x: F.x + dx, y: F.y + dy }))
+        .filter(p => p.x > 50 && p.x < VW - 50 && p.y >= (Run.minY || 60) + 20 && p.y < VH - 30 && freeAt(p.x, p.y)); const away = cand[0] || { x: F.x + 200 * side, y: clamp(F.y + 60, 360, VH - 40) };   // 화면 안의 안전한 신고 지점
       if (Math.hypot(away.x - Run.bot.x, away.y - Run.bot.y) < 15) { if (r.acts.includes('human') || r.acts.includes('expert')) { if (!Run.recs.length) A.m3('rec'); A.m3rep(String(Run.recs.length - 1)); } else if (!Run.noRep) { Run.noRep = 1; logm('❓ 규칙에 “사람에게 알리기”가 없어서 신고하지 않았어요.'); } } return away; }
-    const w = FIRE_SPOTS[Run.wp % FIRE_SPOTS.length], tgt = { x: w.x, y: w.y + 100 }; if (Math.hypot(Run.bot.x - tgt.x, Run.bot.y - tgt.y) < 20) Run.wp++; return tgt;
+    const w = FIRE_SPOTS[Run.wp % FIRE_SPOTS.length], tgt = freeNear({ x: w.x, y: Math.min(w.y + 100, 660) }); if (Math.hypot(Run.bot.x - tgt.x, Run.bot.y - tgt.y) < 20) Run.wp++; return tgt;
   },
   draw(t) {
     const bg = Assets.get('fire');
@@ -330,6 +360,10 @@ const M3 = {
     if (Math.hypot(Run.fire.x - Run.bot.x, Run.fire.y - Run.bot.y) < 330 || M3.cam()) { if (Sprites.ok.props) { for (let k = 0; k < 3; k++) { const u = (t * .25 + k / 3) % 1; g.globalAlpha = .85 * (1 - u); drawProp(g, 'smoke', Run.fire.x + Math.sin(t + k) * 12, Run.fire.y - u * 140, 90 + u * 40); } g.globalAlpha = 1; } else for (let k = 0; k < 5; k++) { const y = Run.fire.y - 30 - ((t * 30 + k * 30) % 150); g.fillStyle = `rgba(110,110,110,${.35 - k * .05})`; g.beginPath(); g.arc(Run.fire.x + Math.sin(t + k) * 14, y, 20 + k * 6, 0, 7); g.fill(); } g.font = '30px serif'; g.textAlign = 'center'; g.fillText('🔥', Run.fire.x, Run.fire.y + 8 + Math.sin(t * 8) * 2); }
     if (Sprites.ok.props) { g.globalAlpha = .85; drawProp(g, 'fog', Run.fog.x + Math.sin(t * .5) * 20, Run.fog.y + 40, 170); drawProp(g, 'fog2', Run.fog.x - 40 + Math.sin(t * .4 + 1) * 20, Run.fog.y + 10, 150); g.globalAlpha = 1; } else { g.fillStyle = 'rgba(235,240,245,.55)'; for (let k = 0; k < 4; k++) { g.beginPath(); g.ellipse(Run.fog.x + Math.sin(t * .5 + k) * 20 + k * 22 - 30, Run.fog.y - k * 10, 70, 30, 0, 0, 7); g.fill(); } }
     Run.recs.forEach((c, i) => { g.font = '28px serif'; g.textAlign = 'center'; g.fillText('📍', c.x, c.y - 10); g.font = '16px Jua'; g.fillStyle = '#1e4a2c'; g.fillText(i + 1, c.x + 14, c.y - 28); });
+    // 탐지 방향: 센서 값이 커지는 쪽을 화살표로 보여 줘요 (직접 조작 도우미)
+    { const rd = M3.read(Run.bot.x, Run.bot.y), arrow = (col, label, ang) => { g.save(); g.translate(Run.bot.x, Run.bot.y - 40); g.rotate(ang); g.fillStyle = col; g.strokeStyle = '#1e4a2c'; g.lineWidth = 3; g.beginPath(); g.moveTo(118, 0); g.lineTo(92, -12); g.lineTo(92, 12); g.closePath(); g.fill(); g.stroke(); g.restore(); g.font = '15px Jua'; g.fillStyle = '#fff'; g.textAlign = 'center'; g.fillText(label, Run.bot.x + Math.cos(ang) * 140, Run.bot.y - 40 + Math.sin(ang) * 140); };
+      if (rd.temp != null && rd.temp > 22 && true) { const T = (x, y) => M3.read(x, y).temp, gx = T(Run.bot.x + 12, Run.bot.y) - T(Run.bot.x - 12, Run.bot.y), gy = T(Run.bot.x, Run.bot.y + 12) - T(Run.bot.x, Run.bot.y - 12); if (gx || gy) arrow('#ff9a3c', '🌡️ 더 뜨거운 쪽', Math.atan2(gy, gx)); }   // 열의 기울기: 달궈진 바위 쪽을 가리킬 수도 있어요
+      if (rd.smoke != null && rd.smoke > 5) arrow('#4fb6e3', '💨 연기 오는 쪽', Math.atan2(Run.fire.y - Run.bot.y, Run.fire.x - Run.bot.x) + .25); }
     // 센서마다 모양이 달라요: 🌡️ 열 감지 = 주황 물결 원, 💨 공기질 = 파란 점 입자
     if (M3.canHeat()) { const r0 = (rangeFor('fire') || 230) * .6; for (let k = 0; k < 2; k++) { const u = (t * .6 + k / 2) % 1; g.strokeStyle = `rgba(255,140,40,${.8 * (1 - u)})`; g.lineWidth = 4; g.beginPath(); g.arc(Run.bot.x, Run.bot.y - 40, r0 * (.4 + .6 * u), 0, 7); g.stroke(); } }
     if (M3.canSmoke()) { const r1 = 156; g.fillStyle = '#4fb6e3'; for (let k = 0; k < 18; k++) { const a = k / 18 * 6.283 + t * .8, rr = r1 + Math.sin(t * 3 + k) * 6; g.beginPath(); g.arc(Run.bot.x + Math.cos(a) * rr, Run.bot.y - 40 + Math.sin(a) * rr, 4, 0, 7); g.fill(); } }
@@ -383,7 +417,7 @@ const M4 = {
     ${LAMPS.map((l, i) => { const s = L[i], spr = propSVG(s === 'on' ? 'lampOn' : s === 'shade' ? 'lampShade' : 'lampOff', l.x - 40, l.y - 12, 80), hit = onPath(l) && s === 'on';
       return `<g class="lamp ${s}" data-act="m4" data-v="${i}" role="button" aria-label="${l.n} ${s}" tabindex="0">${hit ? `<circle cx="${l.x}" cy="${l.y}" r="78" fill="none" stroke="#ff7a7a" stroke-width="3" stroke-dasharray="8 6" opacity=".9"/>` : ''}
       <circle class="glowc" cx="${l.x}" cy="${l.y}" r="${s === 'on' ? 80 : 70}" fill="url(#glow)"/>
-      ${spr ? `<rect x="${l.x - 30}" y="${l.y - 20}" width="60" height="110" fill="transparent"/>${spr}${s === 'shade' ? `<path d="M${l.x - 14} ${l.y + 8} l-16 56 h60 l-16 -56z" fill="#fff1a844"/>` : ''}` : `<rect x="${l.x - 4}" y="${l.y}" width="8" height="${440 - l.y}" fill="#5b6b7a"/>${s === 'shade' ? `<path d="M${l.x - 22} ${l.y - 6} h44 l-8 -14 h-28z" fill="#9aa"/><path d="M${l.x - 18} ${l.y + 6} l-14 60 h64 l-14 -60z" fill="#fff1a855"/>` : ''}
+      ${spr ? `<rect x="${l.x - 30}" y="${l.y - 20}" width="60" height="110" fill="transparent"/><rect x="${l.x - 3}" y="${l.y + 50}" width="6" height="${Math.max(0, 445 - l.y - 50)}" fill="#3d4a57"/>${spr}${s === 'shade' ? `<path d="M${l.x - 14} ${l.y + 8} l-16 56 h60 l-16 -56z" fill="#fff1a844"/>` : ''}` : `<rect x="${l.x - 4}" y="${l.y}" width="8" height="${440 - l.y}" fill="#5b6b7a"/>${s === 'shade' ? `<path d="M${l.x - 22} ${l.y - 6} h44 l-8 -14 h-28z" fill="#9aa"/><path d="M${l.x - 18} ${l.y + 6} l-14 60 h64 l-14 -60z" fill="#fff1a855"/>` : ''}
       <circle cx="${l.x}" cy="${l.y}" r="12" fill="${s === 'off' ? '#556' : '#fff6a8'}" stroke="#1e4a2c" stroke-width="3"/>`}<text x="${l.x}" y="${l.y + 34}" text-anchor="middle" fill="#fff" font-size="15" font-family="Jua">${l.need ? '⚠️' : ''}${l.n}</text></g>`; }).join('')}
     </svg><div class="flock" id="flock"></div>${done ? `<div class="landed">${[0, 1, 2].map(i => `<span style="left:${20 + i * 12}%">${aniHTML(find('dex', 'crane'), 60)}</span>`).join('')}</div>` : ''}</div>
     <p class="tip" style="color:#fff">${done ? '🌾 철새가 습지에 내려앉아 쉬어 가요. 사람이 다니는 다리와 초소는 여전히 안전해요.' : '불빛을 누를 때마다 바뀌어요. 철새 길 위의 불필요한 불빛을 줄이고, 사람 안전등은 아래로 비추게 해 봐요.'}</p></div>`;
@@ -429,6 +463,8 @@ A.m4share = v => {
 
 /* ===== ⑤ 사람과 동물이 함께 사는 길 (배치 + 시뮬레이션) ===== */
 const PW = 8, PH = 5, DEN = [6, 1], ENT = [0, 4];
+const CORR = [[6, 1], [6, 2], [7, 2], [7, 3], [7, 4]];   // 산양이 굴에서 물터(오른쪽 아래)로 오가는 길
+const onCorr = (x, y) => CORR.some(c => c[0] === x && c[1] === y) && !(x === DEN[0] && y === DEN[1]);
 const cheb = (a, b) => Math.max(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1]));
 const K = (x, y) => x + ',' + y;
 const M5 = {
@@ -446,11 +482,11 @@ const M5 = {
   },
   field() {
     const G = Run.grid, sim = Run.sim;
-    return `<div class="pwrap"><div class="pgrid" id="pgrid">${Array.from({ length: PH }, (_, y) => Array.from({ length: PW }, (_, x) => { const v = G[K(x, y)], den = x === DEN[0] && y === DEN[1], ent = x === ENT[0] && y === ENT[1], near = cheb([x, y], DEN) <= 1 && !den;
-      return `<button class="pc ${den ? 'den' : ''} ${ent ? 'ent' : ''} ${v === 'trail' ? 'trail' : ''} ${near ? 'near' : ''} ${sim && sim.flash === K(x, y) ? 'flash' : ''}" data-act="m5" data-v="${x},${y}" aria-label="칸 ${x + 1},${y + 1}">${den ? '🕳️' : ent ? '🚶' : v === 'deck' ? propHTML('deck', 52, '🔭') : v === 'sign' ? propHTML('sign', 50, '🪧') : v === 'trail' ? '' : (x + y) % 3 ? '' : '🌿'}</button>`; }).join('')).join('')}
+    return `<div class="pwrap"><div class="pgrid" id="pgrid">${Array.from({ length: PH }, (_, y) => Array.from({ length: PW }, (_, x) => { const v = G[K(x, y)], den = x === DEN[0] && y === DEN[1], ent = x === ENT[0] && y === ENT[1], near = cheb([x, y], DEN) <= 1 && !den, corr = onCorr(x, y);
+      return `<button class="pc ${corr ? 'corr' : ''} ${den ? 'den' : ''} ${ent ? 'ent' : ''} ${v === 'trail' ? 'trail' : ''} ${near ? 'near' : ''} ${sim && sim.flash === K(x, y) ? 'flash' : ''}" data-act="m5" data-v="${x},${y}" aria-label="칸 ${x + 1},${y + 1}">${den ? '🕳️' : ent ? '🚶' : v === 'deck' ? propHTML('deck', 52, '🔭') : v === 'sign' ? propHTML('sign', 50, '🪧') : v === 'trail' ? '' : corr ? (x === 7 && y === 4 ? '💧' : '🐾') : (x + y) % 3 ? '' : '🌿'}</button>`; }).join('')).join('')}
       <div class="sprite goat" id="goat">${aniHTML(find('dex', 'goral'), 52)}</div>${sim ? '<div class="sprite visitor" id="visitor"><span class="herospr"></span></div>' : ''}</div>
     ${Run.eval ? `<div class="evalbox"><div>🌿 자연 보호 <i><b style="width:${Run.eval.nature}%"></b></i> ${Run.eval.nature}</div><div>🚶 사람 편의 <i><b style="width:${Run.eval.conv}%"></b></i> ${Run.eval.conv}</div><p>${Run.eval.msg}</p></div>` : ''}
-    <p class="tip">🚶 입구에서 탐방로를 이어 관찰 데크와 안내판을 놓아요. 길은 짧을수록 편하지만, 산양 쉼터와는 떨어져야 해요.</p></div>`;
+    <p class="tip">🚶 입구에서 탐방로를 이어 관찰 데크와 안내판을 놓아요. 길은 짧을수록 편하지만, 산양 쉼터(분홍)와 🐾 산양이 물터로 오가는 길과는 떨어져야 해요.</p>${Run.simLog ? `<div class="infobox"><b>지난 시뮬레이션에서 본 것</b>${Run.simLog.map(t => `<div>${t}</div>`).join('')}</div>` : ''}</div>`;
   },
   side() {
     const c = M5.check(), tools = [['trail', '🟫 탐방로'], ['deck', '🔭 관찰 데크'], ['sign', '🪧 안내판'], ['erase', '🧽 지우기'], ['fence', '🧱 울타리로 산양 가두기'], ['shout', '📣 확성기로 산양 쫓기']];
@@ -472,16 +508,21 @@ A.m5sim = () => {
   if (!Run || Run.sim) return; const c = M5.check();
   if (!c.conn) { toast('먼저 입구에서 관찰 데크까지 길을 이어요'); return; }
   const target = Object.entries(Run.grid).find(([k, v]) => v === 'deck' && c.seen.has(k))[0]; const path = []; for (let k = target; k; k = c.seen.get(k)) path.unshift(k.split(',').map(Number));
-  const run = Run; Run.sim = { pos: ENT, i: 0, path, conflicts: 0, flash: '' }; Run.goat = DEN.slice(); M5.refresh();
+  const run = Run; Run.sim = { pos: ENT, i: 0, path, conflicts: 0, flash: '', gi: 0, gd: 1, seen: [] }; Run.goat = DEN.slice(); Run.simLog = null; M5.refresh();
   const hasSign = c.signOk;
-  const roam = () => { const opts = []; for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) { const x = DEN[0] + dx, y = DEN[1] + dy; if (x < 0 || y < 0 || x >= PW || y >= PH) continue; const v = Run.grid[K(x, y)]; if (v === 'trail' || v === 'deck') continue; opts.push([x, y]); } if (opts.length) Run.goat = opts[Math.floor(Math.random() * opts.length)]; };
+  // 산양은 굴 ↔ 물터 길을 따라 오가요. 길 위에 사람 시설이 있으면 그 앞에서 멈칫해요
+  const roam = () => { const s = Run.sim; let n = s.gi + s.gd; if (n >= CORR.length || n < 0) { s.gd *= -1; n = s.gi + s.gd; } const c = CORR[n], v = Run.grid[K(...c)];
+    if (v === 'trail' || v === 'deck') { if (!s.blocked) { s.blocked = 1; s.seen.push(`🐐 산양이 물터로 가다가 길 위 시설(${c[1] + 1}행 ${c[0] + 1}열) 앞에서 멈칫했어요`); } s.gd *= -1; return; } s.gi = n; Run.goat = c.slice(); };
   const step = () => { if (!live(run)) return; const s = Run.sim; s.i++; if (s.i < s.path.length) { s.pos = s.path[s.i]; roam();
       const inShelter = cheb(s.pos, DEN) <= 1, noisy = !hasSign && cheb(s.pos, DEN) <= 2;
-      if (inShelter || noisy) { s.conflicts++; s.flash = K(...s.pos); SFX.play('warn'); logm(inShelter ? '😰 방문객이 산양 쉼터에 들어갔어요!' : '😰 안내판이 없어 방문객이 시끄럽게 지나가 산양이 놀랐어요!'); } else s.flash = '';
+      const meet = cheb(s.pos, Run.goat) <= 1;
+      if (inShelter || noisy || meet) { s.conflicts++; s.flash = K(...s.pos); SFX.play('warn'); const t = inShelter ? '😰 방문객이 산양 쉼터에 들어갔어요!' : meet ? '😰 방문객과 산양이 길에서 마주쳤어요!' : '😰 안내판이 없어 방문객이 시끄럽게 지나가 산양이 놀랐어요!'; logm(t); s.seen.push(t); } else s.flash = '';
       M5.refresh(); Life.timeout(step, 450); } else end(); };
   const end = () => { const s = Run.sim, near = Object.entries(Run.grid).filter(([k, v]) => (v === 'trail' || v === 'deck') && cheb(k.split(',').map(Number), DEN) <= 1).length;
-    const nature = clamp(100 - s.conflicts * 25 - near * 30 - (c.signOk ? 0 : 15), 0, 100), conv = clamp(100 - Math.max(0, s.path.length - 8) * 8 - (c.deckOk ? 0 : 30), 0, 100);
+    const cross = Object.entries(Run.grid).filter(([k, v]) => (v === 'trail' || v === 'deck') && onCorr(...k.split(',').map(Number))).length;
+    const nature = clamp(100 - s.conflicts * 25 - near * 30 - cross * 20 - (c.signOk ? 0 : 15), 0, 100), conv = clamp(100 - Math.max(0, s.path.length - 8) * 8 - (c.deckOk ? 0 : 30), 0, 100);
     Run.eval = { nature, conv, conflicts: s.conflicts, msg: s.conflicts ? `방문객과 산양이 ${s.conflicts}번 너무 가까이 만났어요. 길을 굴에서 더 멀리 놓아 봐요.` : nature >= 70 && conv >= 60 ? '사람도 편하게 보고, 산양도 쉼터를 지킬 수 있어요!' : conv < 60 ? '산양은 안전하지만 길이 너무 멀거나 데크에서 잘 안 보여요.' : '조금 더 고쳐 볼까요?' };
+    Run.simLog = s.seen.length ? s.seen.slice(0, 5) : ['✅ 방문객은 안전하게 데크까지 갔고, 산양은 물터까지 편하게 오갔어요.']; if (cross) Run.simLog.push(`🐾 산양 이동 길 위에 시설 ${cross}칸 (자연 보호 −${cross * 20})`);
     Run.sim = null; Run.goat = null; M5.refresh(); };
   Life.timeout(step, 400);
 };
@@ -498,8 +539,24 @@ const TEAM = {
 const SPECIES = [...new Set(TRUTH)];
 const M6 = {
   intro: ['두 친구가 함께 해요. 한 명은 남측 조사팀(A), 한 명은 북측 조사팀(B)을 맡아요.', '내 정보는 내 지도에 이미 있어요. 친구에게 물어보고 친구 정보를 내 지도에 넣어야 완성돼요.', '서로 다른 정보가 나오면 대화로 풀어요. 자동 모드는 친구 정보를 대신 채워 주지 않아요.'],
-  init() { Object.assign(Run, { team: null, map: {}, prot: [], obs: null, conflict: false, resolved: false, pick: null, room: null, inbox: [], seenMsg: 0 }); },
+  init() { Object.assign(Run, { team: null, map: {}, prot: [], obs: null, conflict: false, resolved: false, pick: null, room: null, inbox: [], seenMsg: 0, recv: 0, sent: 0, partnerAgree: false, partnerDone: false, partnerOn: false, everPaired: false, way: '' }); },
+  /* 협력 방식: online(태블릿 연결) · offline(짝과 직접 대화) · alt(선생님이 승인한 대체 활동). 가상 로봇 도움만으로는 친구 협력으로 기록하지 않아요 */
+  onlineOk() { return Run.room && Run.everPaired && Run.recv >= 2 && Run.sent >= 1 && (!Run.conflict || Run.partnerAgree); },
   partner() { return Run.team === 'A' ? 'B' : 'A'; },
+  readyToFinish() {
+    if (Run.room) { if (!M6.onlineOk()) { if (!Run.waitNote) { Run.waitNote = 1; logm(Run.recv < 2 ? '🔗 지도는 채웠지만 짝에게서 받은 정보가 아직 적어요. 정보를 주고받아야 온라인 협력으로 인정돼요.' : '🤝 짝도 “함께 다시 조사” 제안에 동의해야 해요.'); } return false; }
+      if (!Run.partnerDone) { if (!Run.waitDone) { Run.waitDone = 1; logm('⏳ 짝의 지도 완성을 기다려요…'); } return false; } Run.way = 'online'; return true; }
+    if (Run.way === 'offline' || Run.way === 'alt') return true;
+    if (!Run.askedWay) { Run.askedWay = 1; M6.askWay(); } return false;
+  },
+  askWay() {   // 연결하지 않고 지도를 채운 경우: 어떻게 협력했는지 기록해요 (혼자 추측한 것은 협력으로 인정하지 않아요)
+    const set = Klass.settings(st().cls), alt = (set.alt || {})[st().no];
+    modal(`<div data-lock><h2>🤝 어떻게 협력했나요?</h2><p>평화 공동 조사는 <b>실제 친구와 정보를 나눠야</b> 완성돼요.</p>
+      <label class="l" for="pno">함께 한 짝의 번호</label><input id="pno" type="number" min="1" max="40" inputmode="numeric" style="max-width:120px">
+      <div class="opts"><button class="opt" data-act="m6way" data-v="offline">🗣️ 짝과 직접 대화하며 서로의 정보를 물어봤어요</button>
+      <button class="opt" data-act="m6way" data-v="alt" ${alt ? '' : 'disabled'}>🧑‍🏫 선생님이 승인한 대체 공동 활동이에요 ${alt ? '' : '(선생님 승인 필요)'}</button>
+      <button class="opt" data-act="m6way" data-v="solo">🙋 혼자 추측해서 채웠어요</button></div></div>`);
+  },
   setTeam(t) { Run.team = t; const T = TEAM[t]; T.cells.forEach(i => Run.map[i] = i === 6 ? T.six : TRUTH[i]); if (t === 'B') Run.prot = TEAM.B.prot.slice(); if (t === 'A') Run.obs = TEAM.A.obs; },
   complete() { return Object.keys(Run.map).length === 16 && Run.resolved && Run.prot.length === 2 && Run.obs === TEAM.A.obs; },
   field() {
@@ -509,6 +566,7 @@ const M6 = {
     const T = TEAM[Run.team];
     return `<div class="pwrap coop"><div class="team"><h3>📋 내 정보 (${T.n})</h3>${T.clues.map(c => `<div class="info">${c}</div>`).join('')}
       <div class="info">🗺️ 내 칸: ${T.cells.map(i => i + 1).join(', ')}번</div>${Run.room ? `<button class="btn blue sm" data-act="m6sendAll">📡 내 정보 로봇으로 보내기</button>` : ''}
+      ${!Run.room && (Klass.settings(st().cls).alt || {})[st().no] ? (P => `<div class="infobox"><b>🧑‍🏫 선생님 승인 대체 활동</b> · 가상 ${P.n} 자료<br>${P.clues.map(c => `<div>${c}</div>`).join('')}<div>🗺️ ${P.cells.filter(i => i !== 6).map(i => `${i + 1}번 ${find('dex', TRUTH[i]).n}`).join(', ')} · 7번 ${find('dex', P.six).n}</div></div>`)(TEAM[M6.partner()]) : ''}
       ${Run.inbox.length ? `<h3 style="margin-top:8px">📨 친구가 보낸 정보</h3>${Run.inbox.slice(-6).map(m => `<div class="info">${esc(m)}</div>`).join('')}` : ''}</div>
     <div class="team"><h3>🗺️ 함께 만드는 DMZ 생태 지도 <small>${Object.keys(Run.map).length}/16</small></h3><div class="emap">${TRUTH.map((t, i) => { const v = Run.map[i], conf = i === 6 && Run.conflict && !Run.resolved;
       const show = i === 6 && Run.resolved ? aniHTML(find('dex', 'crane'), 28) + aniHTML(find('dex', 'egret'), 28) : v ? aniHTML(find('dex', v), 40) : '';
@@ -519,12 +577,19 @@ const M6 = {
     if (!Run.team) return `<p class="tip">짝과 함께 팀을 골라요.</p>`;
     const filled = Object.keys(Run.map).length;
     return `${modeBtns()}${checklist([['내 정보 정리', true], [`친구 정보 받아 지도 채우기 (${filled}/16)`, filled === 16], ['보호 구역 🛡️ 2곳 표시', Run.prot.length === 2], ['관찰 지점 🔭 표시', Run.obs === TEAM.A.obs], ['서로 다른 의견 대화로 풀기', Run.resolved]])}
-    ${Run.room ? `<div class="infobox">🔗 협력 코드 <b class="mono">${Run.room}</b> · ${Run.partnerIn ? '짝 연결됨 ✅' : '짝을 기다리는 중…'}</div><p class="q">빠른 메시지</p><div class="chips">${['몇 번 칸에 누가 살아?', '보호 구역은 어디야?', '관찰 지점은 어디야?', '고마워!', '함께 다시 조사해 보자'].map(t => `<button class="chip" data-act="m6say" data-v="${t}">${t}</button>`).join('')}</div>` : '<p class="tip">🗣️ 짝에게 “몇 번 칸에 누가 살아?” 하고 물어보고, 내 정보도 알려 줘요.</p>'}
+    ${Run.room ? `<div class="infobox">🔗 협력 코드 <b class="mono">${Run.room}</b> · ${Run.partnerOn ? `🟢 ${Run.partnerNo}번 짝 연결됨` : Run.everPaired ? '🔴 짝 연결 끊김 · 다시 들어오기를 기다려요' : '⏳ 짝을 기다리는 중…'}<br><small>받은 정보 ${Run.recv} · 보낸 정보 ${Run.sent}${Run.conflict ? ` · 짝 동의 ${Run.partnerAgree ? '✅' : '⬜'}` : ''}</small></div><p class="q">빠른 메시지</p><div class="chips">${['몇 번 칸에 누가 살아?', '보호 구역은 어디야?', '관찰 지점은 어디야?', '고마워!', '함께 다시 조사해 보자'].map(t => `<button class="chip" data-act="m6say" data-v="${t}">${t}</button>`).join('')}</div>` : '<p class="tip">🗣️ 짝에게 “몇 번 칸에 누가 살아?” 하고 물어보고, 내 정보도 알려 줘요.</p>'}
     ${!hasF('record') && !hasF('peace') && Run.room && !Run.relay ? '<button class="abtn help" data-act="m6help">🤝 생태 기록·평화 협력 기능이 없어요 → 평화 협력팀 로봇 도움</button>' : ''}
     ${Run.mode === 'auto' ? '<p class="infobox">🤖 자동 모드는 내 정보를 정리해 보내는 일만 도와요. 친구 정보는 직접 물어봐야 해요.</p>' : ''}
     ${Run.conflict && !Run.resolved ? `<div class="warnbox">❓ 7번 칸: 내 자료와 친구 자료가 달라요. 어떻게 할까요?</div><button class="abtn good" data-act="m6c" data-v="together">🤝 “함께 다시 조사해 봐요” 하고 제안하기</button><button class="abtn" data-act="m6c" data-v="insist">😤 내 자료가 맞다고 주장하기</button><button class="abtn" data-act="m6c" data-v="blank">🚫 그 칸은 비워 두기</button>` : ''}`;
   },
-  refresh() { $('#field').innerHTML = M6.field(); $('#mside').innerHTML = M6.side(); if (Run.team && M6.complete() && !Run.fin) { Run.fin = 1; if (Run.room) Sync.coop('post', { p_code: Run.room, p_msg: { t: 'done' } }); Life.timeout(() => finish('survey', true, { bonus: 'p', vals: ['peace', 'coop', 'resp'], msg: '두 조사팀이 서로 다른 정보를 나눠 하나의 생태 지도를 완성했어요. 서로 다른 의견은 함께 다시 조사해서 풀었어요. 두루미와 백로가 함께 살고 있었네요! (짝도 자기 태블릿에서 완성하면 함께 기록돼요)' }), 500); } }
+  refresh() { $('#field').innerHTML = M6.field(); $('#mside').innerHTML = M6.side(); if (Run.team && M6.complete() && !Run.fin) { if (Run.room && !Run.doneSent) { Run.doneSent = 1; Sync.coop('post', { p_code: Run.room, p_msg: { t: 'done' } }); } if (!M6.readyToFinish()) return; Run.fin = 1; const how = Run.way; Life.timeout(() => finish('survey', true, { coopKind: how, partner: Run.partnerNo || null, bonus: 'p', vals: ['peace', 'coop', 'resp'], msg: (how === 'online' ? '🔗 태블릿으로 연결해 정보를 주고받았어요. ' : how === 'offline' ? '🗣️ 짝과 직접 대화하며 정보를 나눴어요. ' : '🧑‍🏫 선생님이 확인한 대체 공동 활동으로 완성했어요. ') + '두 조사팀이 서로 다른 정보를 나눠 하나의 생태 지도를 완성했어요. 서로 다른 의견은 함께 다시 조사해서 풀었어요. 두루미와 백로가 함께 살고 있었네요! (짝도 자기 태블릿에서 완성하면 함께 기록돼요)' }), 500); } }
+};
+A.m6way = v => {
+  if (!Run || Run.over) return; const pno = +(($('#pno') || {}).value || 0);
+  if (v === 'solo') { closeModal(); Run.askedWay = 0; Run.fin = 0; logm('🙋 솔직하게 말해 줘서 고마워요. 짝에게 정보를 물어보거나, 짝이 없으면 선생님께 대체 활동을 부탁해요.'); toast('혼자 추측한 지도는 공동 조사로 인정되지 않아요. 짝과 다시 확인해요.', 4000); return; }
+  if (v === 'offline' && !(pno >= 1 && pno <= 40 && pno !== st().no)) { toast('함께 한 짝의 번호를 넣어요'); return; }
+  if (v === 'alt' && !(Klass.settings(st().cls).alt || {})[st().no]) { toast('선생님 승인이 필요해요'); return; }
+  closeModal(); Run.way = v; Run.partnerNo = v === 'offline' ? pno : null; Run.coop = true; logm(v === 'offline' ? `🗣️ ${pno}번 짝과 직접 대화하며 협력했다고 기록했어요.` : '🧑‍🏫 선생님이 승인한 대체 공동 활동으로 기록했어요.'); M6.refresh();
 };
 A.m6team = v => { M6.setTeam(v); Run.coop = true; SFX.play('ok'); M6.refresh(); };
 A.m6cell = v => { if (!Run.team) return; Run.pick = +v; M6.refresh(); };
@@ -542,23 +607,29 @@ A.m6mark = k => { const i = Run.pick; if (i == null) return;
 A.m6c = v => {
   if (v === 'insist') { logm('😤 서로 맞다고만 하면 대화가 멈춰요. 상대의 자료도 들어 봐요.'); toast('내 말만 맞다고 하면 함께 지도를 만들 수 없어요.', 3200); return; }
   if (v === 'blank') { logm('🚫 그 칸을 비우면 지도가 완성되지 않아요.'); toast('정보를 버리기보다 함께 확인해 봐요.', 3000); return; }
-  Run.resolved = true; Run.map[6] = 'crane'; logm('🤝 함께 다시 조사했더니, 두루미와 백로가 함께 있었어요!'); SFX.play('find'); if (Run.room) A.m6say('함께 다시 조사해 보자'); M6.refresh();
+  Run.resolved = true; Run.map[6] = 'crane'; logm('🤝 함께 다시 조사했더니, 두루미와 백로가 함께 있었어요!'); SFX.play('find'); if (Run.room) { A.m6say('함께 다시 조사해 보자'); Sync.coop('post', { p_code: Run.room, p_msg: { t: 'agree' } }); } M6.refresh();
 };
 A.m6help = () => { Run.relay = true; askHelp('평화 협력팀 로봇이 정보 전달을 도와줘요.'); M6.refresh(); };
 A.m6room = async v => {
-  const r = v === 'open' ? await Sync.coop('open', {}) : await Sync.coop('join', { p_code: ($('#rcode').value || '').trim() });
+  const run = Run, code = v === 'open' ? '' : (($('#rcode') || {}).value || '').trim();
+  const r = v === 'open' ? await Sync.coop('open', {}) : await Sync.coop('join', { p_code: code });
+  if (!live(run)) return;   // 응답이 오기 전에 미션을 나갔으면 아무것도 바꾸지 않아요
   if (r.error) { toast('연결하지 못했어요: ' + r.error, 3500); return; }
-  Run.room = v === 'open' ? r.data : ($('#rcode').value || '').trim(); M6.setTeam(v === 'open' ? 'A' : 'B'); Run.coop = true; Run.relay = hasF('record') || hasF('peace');
-  const run = Run; Life.interval(async () => { if (!live(run)) return; const q = await Sync.coop('read', { p_code: Run.room }); if (q.error || !q.data) return;
-    Run.partnerIn = !!(q.data.a && q.data.b); const msgs = (q.data.msgs || []).filter(m => m.from !== st().no);
-    msgs.slice(Run.seenMsg).forEach(m => { if (m.t === 'share') Run.inbox.push(`📡 ${m.cell + 1}번 칸: ${find('dex', m.sp).n}`); else if (m.t === 'say') Run.inbox.push(`💬 ${m.text}`); else if (m.t === 'clue') Run.inbox.push(`📋 ${m.text}`); else if (m.t === 'done') Run.inbox.push('🎉 짝이 지도를 완성했어요!'); });
-    if (msgs.length > Run.seenMsg) { Run.seenMsg = msgs.length; SFX.play('pick'); M6.refresh(); } }, 2500);
+  Run.room = v === 'open' ? r.data : code; M6.setTeam(v === 'open' ? 'A' : 'B'); Run.relay = hasF('record') || hasF('peace');
+  const poll = async () => { if (!live(run)) return; const q = await Sync.coop('read', { p_code: run.room }); if (!live(run) || q.error || !q.data) return;
+    const me = st().no, other = q.data.a === me ? q.data.b : q.data.a, on = !!other && !!(q.data.a === me ? q.data.b_on : q.data.a_on);
+    if (on !== Run.partnerOn) { Run.partnerOn = on; if (on) { Run.everPaired = true; Run.partnerNo = other; SFX.play('ok'); logm(`🔗 ${other}번 짝과 연결됐어요.`); } else if (Run.everPaired) { SFX.play('warn'); logm('⚠️ 짝의 연결이 끊겼어요. 짝이 다시 들어오면 이어서 해요. (주고받은 정보는 남아 있어요)'); } M6.refresh(); }
+    const msgs = (q.data.msgs || []).filter(m => m.from !== me);
+    msgs.slice(Run.seenMsg).forEach(m => { if (m.t === 'share') { Run.recv++; Run.inbox.push(`📡 ${m.cell + 1}번 칸: ${find('dex', m.sp).n}`); } else if (m.t === 'say') { Run.recv++; Run.inbox.push(`💬 ${m.text}`); } else if (m.t === 'clue') { Run.recv++; Run.inbox.push(`📋 ${m.text}`); }
+      else if (m.t === 'agree') { Run.partnerAgree = true; Run.inbox.push('🤝 짝이 “함께 다시 조사”에 동의했어요'); } else if (m.t === 'done') { Run.partnerDone = true; Run.inbox.push('🎉 짝이 지도를 완성했어요!'); } });
+    if (msgs.length > Run.seenMsg) { Run.seenMsg = msgs.length; SFX.play('pick'); M6.refresh(); } };
+  Life.interval(poll, 2000); poll();
   M6.refresh();
 };
-A.m6say = t => { if (Run.room) Sync.coop('post', { p_code: Run.room, p_msg: { t: 'say', text: t } }); logm('💬 ' + t); };
+A.m6say = t => { if (Run.room) { Sync.coop('post', { p_code: Run.room, p_msg: { t: 'say', text: t } }); Run.sent++; } logm('💬 ' + t); };
 A.m6sendAll = () => { if (!Run.room) return; if (!Run.relay && !hasF('record') && !hasF('peace')) { toast('정보를 보낼 기능이 없어요. 도움을 요청하거나 말로 알려 줘요'); return; }
   const T = TEAM[Run.team]; T.cells.forEach(i => Sync.coop('post', { p_code: Run.room, p_msg: { t: 'share', cell: i, sp: i === 6 ? T.six : TRUTH[i] } })); T.clues.forEach(c => Sync.coop('post', { p_code: Run.room, p_msg: { t: 'clue', text: c } }));
-  logm('📡 내 정보를 로봇으로 보냈어요. 짝이 자기 지도에 넣어야 해요.'); SFX.play('pick'); };
+  Run.sent++; logm('📡 내 정보를 로봇으로 보냈어요. 짝이 자기 지도에 넣어야 해요.'); SFX.play('pick'); };
 
 /* ---------- 미션 화면 등록 ---------- */
 window.__run = () => Run;

@@ -327,3 +327,4 @@ body.boardv main{max-width:none}
 @media(max-width:900px){.sidetog{right:8px;top:8px}.mis.wide{grid-template-rows:minmax(0,1fr) 0}}
 .joy,.mis .field canvas,#ccv{touch-action:none;overscroll-behavior:none}
 .imgload{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);background:#fff;border:3px solid var(--deep);border-radius:14px;padding:8px 14px;font-family:Jua;z-index:4}
+.pc.corr{background-image:repeating-linear-gradient(45deg,#f6e7c8 0 6px,#efdcb0 6px 12px)}

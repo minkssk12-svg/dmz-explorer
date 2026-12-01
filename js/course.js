@@ -23,8 +23,8 @@ const ruleOf = c => st().rules.find(r => r.cond === c);
 const firstAct = (c, list) => { const r = ruleOf(c); return r ? r.acts.find(a => list.includes(a)) : null; };
 const unsafeIn = c => { const r = ruleOf(c); return r ? r.acts.map(a => find('acts', a)).filter(b => b.unsafe) : []; };
 function need() {   // 수업 난이도별 통과 조건 (내 센서로 찾을 수 없는 대상은 강제하지 않아요)
-  const lv = Klass.settings(st().cls).level || 'basic', sens = R().sensors.map(id => find('sensors', id)), can = S.targets.filter(o => sens.some(x => x.see.includes(o.k)));
-  return { lv, can: can.length, find: Math.min(lv === 'deep' ? 2 : 1, can.length), record: lv !== 'easy' && can.length > 0, help: lv === 'deep' && can.length < S.targets.length, hits: lv === 'deep' ? 2 : 3 };
+  const lv = Klass.level(st().cls), sens = R().sensors.map(id => find('sensors', id)), can = S.targets.filter(o => sens.some(x => x.see.includes(o.k))).length;
+  return Object.assign({ lv: lv.strict, can }, V.courseNeed(lv, can, S.targets.length));
 }
 function missing() {
   const n = need(), seen = S.targets.filter(o => o.seen && !o.byHelp), m = [];
@@ -75,8 +75,11 @@ function draw(t) {
   const W = cv.width / cv._d, H = cv.height / cv._d; scale = H / WH; const vw = W / scale;
   cam = clamp(S.bot.x - vw * .35, 0, Math.max(0, WW - vw));
   g.setTransform(cv._d * scale, 0, 0, cv._d * scale, -cam * cv._d * scale, 0);
-  const bg = Assets.get('course');
-  if (bg) { ZONES.forEach(z => { g.fillStyle = z.col; g.fillRect(z.x0, 0, z.x1 - z.x0, WH); }); g.imageSmoothingEnabled = false; g.drawImage(bg, 0, 90, WW, 470); g.imageSmoothingEnabled = true; }
+  // 구역별 그림 7장이 모두 있으면 구역마다, 아니면 한 장짜리 그림을 써요 (5200×1200처럼 비율이 맞으면 화면 전체, 가는 띠 그림이면 가운데 띠)
+  const TILE = ['courseStart', 'courseFlat', 'courseRock', 'courseMud', 'courseSensor', 'courseProtect', 'courseGoal'], tiles = TILE.map(k => Assets.get(k));
+  const bg = tiles.every(Boolean) ? 'tiles' : Assets.get('course');
+  if (bg === 'tiles') { ZONES.forEach((z, i) => { const ov = i ? 24 : 0; g.drawImage(tiles[i], z.x0 - ov, 0, z.x1 - z.x0 + ov, WH); }); }   // 경계를 24px 겹쳐 이어지게
+  else if (bg) { ZONES.forEach(z => { g.fillStyle = z.col; g.fillRect(z.x0, 0, z.x1 - z.x0, WH); }); const r = bg.width / bg.height; g.imageSmoothingEnabled = false; if (r > 3.5 && r < 5.5) g.drawImage(bg, 0, 0, WW, WH); else g.drawImage(bg, 0, 90, WW, 470); g.imageSmoothingEnabled = true; }
   else { ZONES.forEach(z => { g.fillStyle = z.col; g.fillRect(z.x0, 0, z.x1 - z.x0, WH); });
     g.fillStyle = '#e8d29a'; g.fillRect(200, 270, 450, 60);
     S.rocks.forEach(r => { g.fillStyle = '#9d968a'; g.beginPath(); g.ellipse(r.x, r.y, r.r, r.r * .75, 0, 0, 7); g.fill(); g.fillStyle = '#d5cfc2'; g.beginPath(); g.ellipse(r.x - 5, r.y - 5, r.r * .45, r.r * .3, 0, 0, 7); g.fill(); });
@@ -106,7 +109,9 @@ function finish() {
   if (S.helped) good.push('혼자 찾기 어려운 대상은 도움을 요청했어요'); if (S.targets.some(o => o.rec)) good.push('찾은 대상을 기록·보고했어요');
   const notes = [ok ? '✅ 종합 시험 통과!' : `🔄 보호 구역에서 부딪힘이 ${S.hits}번이에요 (${n.hits}번까지 괜찮아요). 천천히 다시 도전해요.`, `⏱️ ${Math.round(S.time)}초 · 🔋 ${Math.round(S.bat)}% · 📡 ${seen.length}/5 · 🌸 부딪힘 ${S.hits}번`];
   const prev = s.tests.course || { hist: [] };
-  s.tests.course = { star, ok, hit: S.hits, notes, trace: S.trace.map(({ key, ...r }) => r), sig: V.testSig(s, 'course'), hist: [...(prev.hist || []), star].slice(-6), tries: (prev.tries || 0) + 1 };
+  // 시험 당시 기록을 남겨, 수업 분량이 바뀌면 새 조건과 다시 비교해요
+  s.tests.course = { star, ok, hit: S.hits, lv: Klass.lkey(s.cls), strict: n.lv, found: S.targets.filter(o => o.seen && !o.byHelp).length, can: n.can, total: S.targets.length,
+    rec: S.targets.some(o => o.rec), helped: !!S.helped, hits: S.hits, zones: ['flat', 'rock', 'mud', 'sensor', 'protect'].every(z => S.zt[z] > 0), notes, trace: S.trace.map(({ key, ...r }) => r), sig: V.testSig(s, 'course'), hist: [...(prev.hist || []), star].slice(-6), tries: (prev.tries || 0) + 1 };
   Store.save(); SFX.play(ok ? 'ok' : 'warn');
   modal(`<h2>${ok ? '🏁 종합 시험 결과' : '🔄 다시 도전해 봐요'}</h2><p class="sub">순위나 최고 기록이 아니라 임무에 맞는지, 안전한지, 생명을 지켰는지 봐요.</p>
   <div class="two"><div class="ok"><b>👍 잘한 점</b><ul class="list">${good.map(x => `<li>${x}</li>`).join('') || '<li>끝까지 도착했어요!</li>'}</ul></div>

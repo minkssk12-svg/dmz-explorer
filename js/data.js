@@ -75,9 +75,9 @@ window.D = {
 
   /* 수업 분량 (교사가 반마다 선택) */
   levels: {
-    easy: { n: '간편', spots: ['wetland', 'fence', 'tower'], pieces: [1, 2, 5], rules: 2, tests: ['rule', 'sensor'], course: false, req: 1 },
-    basic: { n: '기본', spots: ['wetland', 'forest', 'habitat', 'fence', 'tower'], pieces: [0, 1, 2, 3, 4, 5], rules: 3, tests: ['rule', 'sensor', 'rock'], course: true, req: 2 },
-    deep: { n: '심화', spots: ['wetland', 'forest', 'habitat', 'fence', 'tower'], pieces: [0, 1, 2, 3, 4, 5], rules: 4, tests: ['flat', 'rock', 'mud', 'sensor', 'rule'], course: true, req: 3 }
+    easy: { id: 'easy', strict: 'easy', n: '간편', spots: ['wetland', 'fence', 'tower'], pieces: [1, 2, 5], rules: 2, tests: ['rule', 'sensor'], course: false, req: 1 },
+    basic: { id: 'basic', strict: 'basic', n: '기본', spots: ['wetland', 'forest', 'habitat', 'fence', 'tower'], pieces: [0, 1, 2, 3, 4, 5], rules: 3, tests: ['rule', 'sensor', 'rock'], course: true, req: 2 },
+    deep: { id: 'deep', strict: 'deep', n: '심화', spots: ['wetland', 'forest', 'habitat', 'fence', 'tower'], pieces: [0, 1, 2, 3, 4, 5], rules: 4, tests: ['flat', 'rock', 'mud', 'sensor', 'rule'], course: true, req: 3 }
   },
 
   /* ── 2차시: 로봇 부품 ── */

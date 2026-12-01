@@ -40,20 +40,35 @@ function migrate(st) {
   if (st.l2.reg == null) st.l2.reg = !!st.l2.done;
   if (!st.resume) st.resume = resumeCode();
   if (st.promise == null) st.promise = '';
+  const fm = st.missions && st.missions.fire; if (fm && fm.sig && fm.sig.split('|').length === 4) fm.sig = (st.robot.move || '') + '|' + fm.sig;   // v4 → v5: 산불 기록에 이동 장치 조건 추가
   return st;
 }
 const skey = (cls, no) => `s:${cls}:${no}`;
 const DEMO_CLS = 0;
 
 /* ---------- 학급 설정 ---------- */
+/* 사용자 지정 수업: 평화와 생명의 핵심 활동은 빠지지 않게 최소 조건을 지켜요 */
+const CORE_SPOTS = ['wetland', 'fence', 'tower'], CORE_PIECES = [1, 2, 5];
+function customLevel(c) {
+  c = c || {}; const b = D.levels.basic;
+  const spots = D.spots.map(s => s.id).filter(id => CORE_SPOTS.includes(id) || (c.spots || b.spots).includes(id));
+  const pieces = [0, 1, 2, 3, 4, 5].filter(i => CORE_PIECES.includes(i) || (c.pieces || b.pieces).includes(i));
+  const tests = ['flat', 'rock', 'mud', 'sensor', 'rule'].filter(id => id === 'rule' || (c.tests || b.tests).includes(id));
+  return { id: 'custom', strict: ['easy', 'basic', 'deep'].includes(c.strict) ? c.strict : 'basic', n: '사용자 지정', spots, pieces, rules: clamp(+c.rules || b.rules, 2, 6), tests, course: c.course == null ? b.course : !!c.course, req: clamp(+c.req || b.req, 1, 3) };
+}
 const defSettings = () => ({ size: C.DEFAULT_CLASS_SIZE, absent: [], level: 'basic', locks: { 1: false, 2: false, 3: false }, part: 80, roleMode: 'free', quota: {}, assign: {}, cover: {}, join: '' });
 const Klass = {
   cache: {},
   settings(cls) { const s = Object.assign(defSettings(), LS.get('cset:' + cls, {}), this.cache[cls] || {}); s.locks = Object.assign({ 1: false, 2: false, 3: false }, s.locks); return s; },
-  saveSettings(cls, s) { this.cache[cls] = s; LS.set('cset:' + cls, s); return Sync.saveSettings(cls, s); },
-  level(cls) { return D.levels[this.settings(cls).level] || D.levels.basic; },
+  saveSettings(cls, s) { if (s.level === 'custom') s.lkey = 'custom:' + hash(JSON.stringify(customLevel(s.custom))); else delete s.lkey; this.cache[cls] = s; LS.set('cset:' + cls, s); return Sync.saveSettings(cls, s); },
+  level(cls) { const s = this.settings(cls); return s.level === 'custom' ? customLevel(s.custom) : (D.levels[s.level] || D.levels.basic); },
+  /* 수업 분량을 구분하는 열쇠: 사용자 지정은 내용까지 포함해요 (서버도 같은 값으로 제출을 확인해요) */
+  lkey(cls) { const s = this.settings(cls); return s.level === 'custom' ? 'custom:' + hash(JSON.stringify(customLevel(s.custom))) : (D.levels[s.level] ? s.level : 'basic'); },
   subs(cls) { return LS.get('subs:' + cls, {}); },
-  putSub(sum) { if (sum.demo) return; const all = this.subs(sum.cls); all[sum.no] = sum; LS.set('subs:' + sum.cls, all); },
+  putSub(sum, imported) { if (sum.demo) return false; const all = this.subs(sum.cls), prev = all[sum.no];
+    // 결과 코드: 같은 학생의 더 새 기록이 이미 있으면 덮어쓰지 않아요
+    if (imported && prev && ((prev.ver || 0) > (sum.ver || 0) || ((prev.ver || 0) === (sum.ver || 0) && (prev.updated || 0) > (sum.updated || 0)))) return 'old';
+    all[sum.no] = sum; LS.set('subs:' + sum.cls, all); return true; },
   delSub(cls, no) { const all = this.subs(cls); delete all[no]; LS.set('subs:' + cls, all); },
   clear(cls) { LS.set('subs:' + cls, {}); }
 };
@@ -64,13 +79,24 @@ const PART_SIG = {
   rules: st => JSON.stringify(st.rules.map(r => [r.cond, r.acts]))
 };
 const TEST_DEPS = { flat: ['move'], rock: ['move'], mud: ['move'], sensor: ['sensors', 'move'], rule: ['rules'], course: ['move', 'sensors', 'funcs', 'rules'] };
-const MIS_DEPS = { rescue: ['move', 'sensors', 'funcs', 'rule:injured'], river: ['move', 'funcs', 'rule:trash'], fire: ['sensors', 'funcs', 'rule:fire', 'rule:unsure'],
+/* 미션 기록을 다시 확인하는 조건: 실제 게임 판정에 쓰이는 부품·규칙만 (외형·색·이름은 기록 유지)
+   산불은 이동 장치 속도·배터리를 쓰므로 move 포함 */
+const MIS_DEPS = { rescue: ['move', 'sensors', 'funcs', 'rule:injured'], river: ['move', 'funcs', 'rule:trash'], fire: ['move', 'sensors', 'funcs', 'rule:fire', 'rule:unsure'],
   birds: ['move', 'rule:bird'], coexist: ['rule:person'], survey: ['funcs', 'rule:unsure'] };
 function sig(st, deps) { return deps.map(d => d.startsWith('rule:') ? JSON.stringify((st.rules.find(r => r.cond === d.slice(5)) || {}).acts || null) : PART_SIG[d](st)).join('|'); }
 const V = {
   testSig: (st, id) => sig(st, TEST_DEPS[id]),
   testValid: (st, id) => { const t = st.tests[id]; return !!t && t.sig === V.testSig(st, id); },
-  testPass: (st, id) => V.testValid(st, id) && (id === 'rule' || id === 'course' ? !!st.tests[id].ok : true),
+  testPass: (st, id) => V.testValid(st, id) && (id === 'rule' ? !!st.tests[id].ok : id === 'course' ? V.courseOk(st.tests.course, Klass.level(st.cls)).ok : true),
+  /* 종합 시험: 시험 당시 기록을 지금 수업 분량의 조건과 다시 비교해요 (조건을 넘으면 다시 시험하지 않아도 돼요) */
+  courseNeed(lv, can, total) { const k = lv.strict || 'basic'; return { find: Math.min(k === 'deep' ? 2 : 1, can), record: k !== 'easy' && can > 0, help: k === 'deep' && can < total, hits: k === 'deep' ? 2 : 3 }; },
+  courseOk(t, lv) {
+    if (!t || t.found == null) return { ok: !!(t && t.ok) && false, miss: ['종합 시험을 새 기준으로 다시 해요'] };
+    const n = V.courseNeed(lv, t.can, t.total || 5), m = [];
+    if (!t.zones) m.push('모든 지형 지나가기'); if (t.found < n.find) m.push(`내 센서로 대상 ${n.find}개 찾기`); if (n.record && !t.rec) m.push('기록·보고하기');
+    if (n.help && !t.helped) m.push('도움 요청하기'); if (t.hits > n.hits) m.push(`보호 구역 부딪힘 ${n.hits}번 이하`);
+    return { ok: !m.length, miss: m };
+  },
   misSig: (st, id) => sig(st, MIS_DEPS[id]),
   misValid: (st, id) => { const m = st.missions[id]; return !!m && !!m.ok && m.sig === V.misSig(st, id); },
   misStale: (st, id) => { const m = st.missions[id]; return !!m && !!m.ok && m.sig !== V.misSig(st, id); },
@@ -86,7 +112,7 @@ const V = {
     if (st.rules.length < lv.rules || st.rules.some(r => !r.acts.length)) m.push(`행동 규칙 ${lv.rules}개`);
     const bad = V.unsafeRules(st); if (bad.length) m.push(`위험한 행동 빼기 (${bad.map(x => x.cond).join(', ')})`);
     lv.tests.forEach(id => { if (!V.testPass(st, id)) m.push(`${({ flat: '평지', rock: '바위', mud: '진흙', sensor: '센서 탐지', rule: '동물 보호 규칙' })[id]} 시험`); });
-    if (lv.course && !V.testPass(st, 'course')) m.push('종합 시험장');
+    if (lv.course && !V.testPass(st, 'course')) m.push('종합 시험장' + (V.testValid(st, 'course') ? ` (지금 수업 기준: ${V.courseOk(st.tests.course, lv).miss.join(', ')})` : ''));
     return m;
   },
   unsafeRules(st) { return st.rules.filter(r => r.acts.some(a => (D.acts.find(x => x.id === a) || {}).unsafe)).map(r => ({ cond: (D.conds.find(c => c.id === r.cond) || {}).n || r.cond, acts: r.acts.filter(a => (D.acts.find(x => x.id === a) || {}).unsafe) })); },
@@ -123,13 +149,13 @@ const Score = {
 /* ---------- 제출 ---------- */
 function summary(st) {
   const lv = Klass.level(st.cls), sc = Score.calc(st), stg = Score.stage(st);
-  const ms = {}; Object.entries(st.missions).forEach(([k, m]) => ms[k] = { ok: V.misValid(st, k), stale: V.misStale(st, k), safe: !!m.safe, tries: m.tries || 0, at: m.at || 0 });
-  return { cls: st.cls, no: st.no, nick: st.nick, demo: !!st.demo, role: st.role, stage: stg, level: Klass.settings(st.cls).level,
+  const ms = {}; Object.entries(st.missions).forEach(([k, m]) => ms[k] = { ok: V.misValid(st, k), stale: V.misStale(st, k), safe: !!m.safe, tries: m.tries || 0, at: m.at || 0, coop: m.coopKind || '' });
+  return { cls: st.cls, no: st.no, nick: st.nick, demo: !!st.demo, role: st.role, stage: stg, level: Klass.lkey(st.cls),
     l1: { found: st.l1.found.length, pieces: st.l1.pieces.length, spots: Object.keys(st.l1.acts).filter(k => D.spots.some(s => s.id === k) && st.l1.acts[k]).length },
     robot: { name: st.robot.name, color: st.robot.color, body: st.robot.body, move: st.robot.move, sensors: st.robot.sensors, funcs: st.robot.funcs },
     rules: st.rules.map(r => ({ c: r.cond, a: r.acts })), tests: Object.fromEntries(Object.keys(st.tests).map(k => [k, { star: st.tests[k].star || 0, ok: V.testPass(st, k) }])),
     missions: ms, req: V.reqMissions(st, lv), peace: sc.p, life: sc.l, classP: sc.classP, classL: sc.classL, vals: Score.values(st), helps: st.helps || 0,
-    stuck: Object.values(st.missions).filter(m => !m.ok && m.tries >= 3).length, reflect: st.reflect, promise: st.promise,
+    stuck: Object.values(st.missions).filter(m => !m.ok && m.tries >= 3).length, revokedAt: st.revokedAt || 0, reflect: st.reflect, promise: st.promise,
     submitted: !!st.submittedVer, ver: st.ver, updated: st.updated };
 }
 const Submit = {
@@ -184,10 +210,19 @@ function encodeCode(sum) {
   const json = JSON.stringify(sum), b = btoa(unescape(encodeURIComponent(json))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   return `DMZ-${sum.cls}-${sum.no}-${b}-${hash(b)}`;
 }
+/* 결과 코드 내용 검사: 반·번호·역할·데이터 모양 */
+function validSummary(o) {
+  if (!o || typeof o !== 'object') return false;
+  if (!C.CLASSES.includes(+o.cls) || !(+o.no >= 1 && +o.no <= 40)) return false;
+  if (o.role && !D.roles[o.role]) return false;
+  if (o.stage && typeof o.stage !== 'object') return false; if (o.missions && typeof o.missions !== 'object') return false;
+  if (['classP', 'classL', 'ver'].some(k => o[k] != null && !Number.isFinite(+o[k]))) return false;
+  return true;
+}
 function decodeCode(code) {
   const m = String(code).trim().match(/^DMZ-(\d+)-(\d+)-([A-Za-z0-9_-]+)-([0-9a-f]{4})$/);
   if (!m || hash(m[3]) !== m[4]) return null;
-  try { const s = m[3].replace(/-/g, '+').replace(/_/g, '/'); const o = JSON.parse(decodeURIComponent(escape(atob(s + '==='.slice((s.length + 3) % 4))))); return (o.cls == m[1] && o.no == m[2]) ? o : null; } catch (e) { return null; }
+  try { const s = m[3].replace(/-/g, '+').replace(/_/g, '/'); const o = JSON.parse(decodeURIComponent(escape(atob(s + '==='.slice((s.length + 3) % 4))))); return (o.cls == m[1] && o.no == m[2] && validSummary(o)) ? o : null; } catch (e) { return null; }
 }
 
 /* ---------- 동기화 (Supabase가 설정된 경우에만, 끊기면 다시 연결) ---------- */
@@ -205,14 +240,14 @@ const Sync = {
         if (p.new && p.new.cls) { Klass.cache[p.new.cls] = Object.assign(defSettings(), p.new.settings || {}); this.emit('settings'); }
       }).subscribe();
       setInterval(async () => { const c = Store.st ? Store.st.cls : null; if (!c || Store.st.demo) return; const before = JSON.stringify(Klass.cache[c] || {}); await this.pullSettings(c); if (JSON.stringify(Klass.cache[c] || {}) !== before) this.emit('settings'); }, 20000);
-      setInterval(() => { if (Store.st && !Store.st.demo) this.push(Store.st); }, 60000);
-      addEventListener('online', () => { if (this.pending) this.push(this.pending); });
+      setInterval(() => { if (Store.st && !Store.st.demo) this.mark(Store.st, true); this.flush(); }, 60000);
+      addEventListener('online', () => this.flush());
       addEventListener('offline', () => this.fail('인터넷 연결이 끊겼어요'));
     } catch (e) { this.mode = 'local'; this.status = '연결 실패 · 기기 저장 모드'; this.err = String(e.message || e); }
   },
   on(fn) { this.listeners.push(fn); }, emit(t) { this.listeners.forEach(f => f(t)); },
   fail(msg) { this.online = false; this.err = msg; this.status = '다시 연결 중'; this.emit('status');
-    const wait = Math.min(30000, 2000 * 2 ** this.retry++); clearTimeout(this.rt); this.rt = setTimeout(() => { if (this.pending) this.push(this.pending); else this.pullSettings(C.CLASSES[0]); }, wait); },
+    const wait = Math.min(30000, 2000 * 2 ** this.retry++); clearTimeout(this.rt); this.rt = setTimeout(() => { if (Object.keys(this.unsent()).length) this.flush(); else this.pullSettings(C.CLASSES[0]); }, wait); },
   ok() { if (!this.online) { this.online = true; this.status = '실시간 연동'; this.err = ''; this.emit('status'); } this.retry = 0; },
   async pullSettings(cls) {
     if (this.mode !== 'server') return;
@@ -221,19 +256,40 @@ const Sync = {
     const keepJoin = (Klass.cache[cls] || {}).join; Klass.cache[cls] = Object.assign(defSettings(), data || {}); if (keepJoin) Klass.cache[cls].join = keepJoin;
   },
   async checkJoin(cls, code) { if (this.mode !== 'server') { const j = Klass.settings(cls).join; return !j || j === code; } const { data, error } = await this.sb.rpc('dmz_check_join', { p_cls: cls, p_join: code }); if (error) { this.fail(error.message); return null; } return !!data; },
-  pushSoon(st) { if (this.mode !== 'server' || st.demo) return; this.pending = st; clearTimeout(this.timer); this.timer = setTimeout(() => this.push(st), 1200); },
+  /* ---- 저장 대기열: 학생마다 따로 관리해요 (학생을 바꿔도 앞 학생의 미전송 기록이 남아요) ---- */
+  unsent() { return LS.get('unsent', {}); },
+  mark(st, on) { const u = this.unsent(), k = st.cls + ':' + st.no; if (on) u[k] = st.ver || 0; else delete u[k]; LS.set('unsent', u); },
+  saveState() { if (this.mode !== 'server') return 'local'; const n = Object.keys(this.unsent()).length; return this.failing && n ? 'failed' : n ? 'pending' : 'saved'; },
+  pushSoon(st) { if (this.mode !== 'server' || st.demo) return; this.mark(st, true); this.emit('status'); clearTimeout(this.timer); this.timer = setTimeout(() => this.flush(), 1200); },
+  async flush() {   // 미전송 기록을 학생별로 차례대로 보내요
+    if (this.mode !== 'server') return;
+    for (const k of Object.keys(this.unsent())) { const [c, n] = k.split(':').map(Number); const st = (Store.st && Store.st.cls === c && Store.st.no === n) ? Store.st : migrate(LS.get(skey(c, n), null)); if (!st) { this.mark({ cls: c, no: n }, false); continue; } await this.push(st); if (this.failing) break; }
+    this.emit('status');
+  },
   async push(st) {
     if (this.mode !== 'server' || st.demo) return;
-    this.pending = st;
-    if (this.inflight) { this.again = true; return; }   // 저장 요청은 한 번에 하나씩, 순서대로 보내요
-    this.inflight = true; this.again = false;
-    const state = Object.assign({}, st, { l1: Object.assign({}, st.l1, { fog: '' }) });
-    const { data, error } = await this.sb.rpc('dmz_save', { p_cls: st.cls, p_no: st.no, p_join: this.join(st.cls), p_token: st.token, p_resume: st.resume, p_nick: st.nick, p_state: state, p_summary: summary(st), p_submitted: !!st.submittedVer, p_ver: st.ver || 0 });
-    this.inflight = false;
-    if (!error && data === 'stale') { this.pending = null; this.emit('stale'); return; }   // 서버에 더 새 기록이 있으면 덮어쓰지 않아요
-    if (this.again && this.pending) return this.push(this.pending);
-    if (error) { if (/token/.test(error.message)) { this.err = error.message; this.emit('token'); } else if (/join/.test(error.message)) { this.err = error.message; this.emit('join'); } else this.fail(error.message); }
-    else { this.pending = null; this.ok(); this.emit('pushed'); }
+    this.inflight = this.inflight || {}; const k = st.cls + ':' + st.no;
+    if (this.inflight[k]) { this.again = true; return; }   // 같은 학생의 저장 요청은 한 번에 하나씩, 순서대로
+    this.inflight[k] = true;
+    const state = Object.assign({}, st, { l1: Object.assign({}, st.l1, { fog: '' }) }), sentVer = st.ver || 0;
+    const { data, error } = await this.sb.rpc('dmz_save', { p_cls: st.cls, p_no: st.no, p_join: this.join(st.cls), p_token: st.token, p_resume: st.resume, p_nick: st.nick, p_state: state, p_summary: summary(st), p_submitted: !!st.submittedVer, p_ver: sentVer });
+    this.inflight[k] = false;
+    if (error) {
+      this.failing = true; this.emit('status');
+      if (/token/.test(error.message)) { this.err = error.message; this.mark(st, false); this.emit('token'); }
+      else if (/join/.test(error.message)) { this.err = error.message; this.emit('join'); }
+      else if (/bad student/.test(error.message)) { this.err = '학급 인원보다 큰 번호예요'; this.mark(st, false); this.emit('badno'); }
+      else this.fail(error.message);
+      return;
+    }
+    this.failing = false; this.ok();
+    const r = typeof data === 'string' ? { status: data } : (data || {});
+    if (r.status === 'stale') { this.mark(st, false); this.stale = { cls: st.cls, no: st.no }; this.emit('stale'); return; }   // 서버에 더 새 기록이 있어요
+    if ((this.unsent()[k] || 0) <= sentVer) this.mark(st, false);
+    // 서버가 바꾼 역할은 이 기기에도 반영해요 (정원 초과·교사 배정)
+    if (r.role !== undefined && (r.role || '') !== (st.role || '') && Store.st === st) { st.role = r.role || ''; toast(r.role ? `서버 확인: 임무가 ${D.roles[r.role].n}(으)로 정해졌어요.` : '서버 확인: 임무 정원이 차서 임무를 다시 골라야 해요.', 4500); Store.save(); this.emit('settings'); }
+    this.emit('pushed'); this.emit('status');
+    if (this.again) { this.again = false; if (Store.st) this.pushSoon(Store.st); }
   },
   async restore(cls, no, resume, token) { const { data, error } = await this.sb.rpc('dmz_restore', { p_cls: cls, p_no: no, p_join: this.join(cls), p_resume: resume || '', p_token: token }); if (error) return { error: error.message }; return { state: data }; },
   async pickRole(st, role) { const { data, error } = await this.sb.rpc('dmz_pick_role', { p_cls: st.cls, p_no: st.no, p_token: st.token, p_role: role }); if (error) return 'error'; return data; },
