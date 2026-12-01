@@ -45,7 +45,7 @@ A.todo = () => { const st = Store.st; if (!st) return; const t = todoInfo(st);
   <p class="tip">수업이 끝나도 기록은 남아요. 다음 시간에 같은 반·번호로 들어오면 이어서 해요.</p>
   <div class="row end"><button class="btn white" data-act="close">닫기</button>${t.next ? `<button class="btn green" data-act="todoGo" data-v="${t.next}">다음 추천 활동으로 ▶</button>` : ''}</div>`); };
 A.todoGo = v => { closeModal(); go(v); };
-function lessonOf(name) { if (name.startsWith('m-')) return 3; if (name === 'course') return 2; const n = NAV.find(x => x[0] === name); return n ? n[3] : 0; }
+function lessonOf(name) { if (name.startsWith('m-')) return 3; if (name === 'course') return 2; if (name === 'crane' || name === 'bridge') return 1; const n = NAV.find(x => x[0] === name); return n ? n[3] : 0; }
 
 function render() {
   const prev = curName;
@@ -54,7 +54,7 @@ function render() {
   if (!['start', 'cert', ...TEACHER_SCREENS].includes(name) && !Store.st) name = 'start';
   const endo = $('.ending'); if (endo) endo.remove();
   if (cur && cur.leave) cur.leave();
-  Life.clear(); Input.onAction = null; Input.reset();
+  Life.clear(); Input.onAction = null; Input.reset(); GameResult.hide();
   const root = $('#app'); root.innerHTML = ''; root.className = '';
   document.body.classList.remove('play', 'mission', 'boardv');
   const lesson = lessonOf(name);

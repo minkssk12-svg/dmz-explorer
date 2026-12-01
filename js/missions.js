@@ -36,19 +36,25 @@ function record(id, res) {
   if (res.ok && res.coop) st().helps = (st().helps || 0) + 1;
   Store.save();
 }
+/* 필드 좌표(1200×700) → 화면 위치에 떠오르는 글자 */
+function misPop(x, y, txt, cls = 'good') { const cv = $('#mcv'), f = $('#field'); if (!cv || !f) return; const r = cv.getBoundingClientRect(), fr = f.getBoundingClientRect(); Fx.float(f, r.left - fr.left + x / VW * r.width, r.top - fr.top + y / VH * r.height, txt, cls); if (cls === 'good') Fx.burst(f, r.left - fr.left + x / VW * r.width, r.top - fr.top + y / VH * r.height, 'spark', 8); }
+const MEANING = { rescue: '로봇은 찾고, 사람은 돌봐요. 다친 생명은 거리를 두고 전문가에게 맡겨요.', river: '쓰레기를 치우는 일도 물속 생명을 놀라게 하지 않으며 해야 해요.', fire: '확실하지 않은 신호는 사람에게 확인을 요청하는 것이 안전한 판단이에요.', birds: '불필요한 불빛을 줄이면 철새가 밤하늘 길을 잃지 않아요.', coexist: '사람의 길과 동물의 길을 함께 생각하면 모두가 안전해요.', survey: '서로 가진 정보를 나누면 혼자서는 못 보던 DMZ의 모습이 보여요.' };
+const REAL = ['rescue', 'river', 'fire'];   // 실시간 조작형 (나머지는 판단·설계형)
 function finish(id, ok, info) {
   if (!Run || Run.over) return;
   if (ok && Run.violation && !Run.repaired) ok = false;
-  Run.over = true;
-  const mis = find('missions', id), safe = Run.safe, vals = [...new Set(info.vals || [])];
+  Run.over = true; Input.reset(); const fw = $('#field'); if (fw) Fx.edge(fw, false);
+  const mis = find('missions', id), safe = Run.safe, vals = [...new Set(info.vals || [])], prevOk = !!(st().missions[id] && st().missions[id].ok);
   if (Run.coop && !vals.includes('coop')) vals.push('coop'); if (safe && !vals.includes('care')) vals.push('care');
   record(id, { ok, safe, bonus: info.bonus, vals, coop: Run.coop, coopKind: info.coopKind, partner: info.partner });
-  SFX.play(ok ? 'ok' : 'fail');
-  modal(`<div class="center"><div class="bigemoji pop">${ok ? (safe ? '🏅' : '🙂') : '🔄'}</div><h2>${ok ? mis.n + ' 성공!' : '다시 도전해 봐요'}</h2>
-  <div class="${ok ? 'ok' : 'warnbox'}" style="text-align:left">${info.msg}${Run.unsafe.length ? `<br>🛡️ ${Run.unsafe.join('<br>🛡️ ')}` : ''}</div>
-  ${ok ? `<p>${safe ? '안전한 판단으로 생명을 지켰어요! (안전 보너스 +1)' : '성공했지만 위험한 행동이나 실수가 있었어요. 다시 도전하면 안전 보너스를 받을 수 있어요.'}</p>
-  <p><span class="badge">🕊️ 평화 +1</span><span class="badge">🌱 생명 +1</span>${Run.coop ? '<span class="badge">🤝 협력</span>' : ''}</p>` : '<p>실패는 벌점이 아니에요. 무엇을 바꾸면 좋을지 생각하고 다시 해 봐요.</p>'}
-  <div class="row center"><button class="btn white" data-act="misRetry" data-v="${id}">다시 도전</button><button class="btn green" data-act="go" data-v="control">관제센터로 ▶</button></div></div>`);
+  const m = st().missions[id], disp = ok && (id === 'rescue' || id === 'fire');
+  if (disp && fw) { const d = document.createElement('div'); d.className = 'dispatch'; d.textContent = id === 'fire' ? '🚁 산불 대응팀 출동!' : '🚑 구조 요원 출동!'; fw.appendChild(d); SFX.play('boost'); }
+  GameResult.show({ type: ok ? 'clear' : 'over', delay: disp ? 1300 : null, title: ok ? 'MISSION CLEAR!' : 'GAME OVER', sub: ok ? mis.n : `${mis.n} · 도전 실패`, stars: ok ? (safe ? 3 : 2) : null,
+    reason: `${info.msg}${Run.unsafe.length ? `<br>🛡️ ${Run.unsafe.join('<br>🛡️ ')}` : ''}`,
+    rows: [['도전 횟수', `${m.tries}번`], ...(ok ? [['안전 판단', safe ? '🛡️ 안전 보너스 +1' : '아쉬운 점이 있었어요']] : []), ...(Run.mode ? [['조작', Run.mode === 'auto' ? '🤖 AI 자동 (내 규칙)' : '🕹️ 직접 조작']] : []), ...(info.rows || [])],
+    badge: ok ? `🕊️ 평화 +1 · 🌱 생명 +1${Run.coop ? ' · 🤝 협력' : ''}` : '', best: !ok && prevOk ? '이전 성공 기록은 그대로 남아 있어요' : '',
+    meaning: MEANING[id], tip: ok ? (safe ? '' : '다시 도전하면 안전 보너스를 받을 수 있어요.') : (info.tip || '실패는 벌점이 아니에요. 무엇을 바꾸면 좋을지 생각하고 다시 해 봐요.'),
+    buttons: ok ? [{ t: '관제센터로 ▶', act: 'go', v: 'control' }, { t: '↺ 다시 도전', act: 'misRetry', v: id }] : [{ t: '↺ 다시 도전하기', act: 'misRetry', v: id }, { t: '🛠️ 로봇·규칙 고치기', act: 'go', v: 'lab', cls: 'blue' }, { t: '◀ 관제센터로', act: 'go', v: 'control' }] });
 }
 
 /* ---------- 공통 화면 ---------- */
@@ -153,9 +159,10 @@ const M1 = {
       Run.dir = rangeFor('sound') && d < rangeFor('sound') ? Math.atan2(a.y - b.y, a.x - b.x) : null;
     }
     const sd = M1.safeDist();
-    if (Run.found && d < sd) { Run.stress += dt * (mv().bird ? 40 : 28); if (Run.stress >= 100) { Run.stress = 0; Run.safe = false; logm('😰 산양이 놀라서 다른 덤불로 피했어요. 안전한 거리를 지켜요!'); toast('😰 너무 가까웠어요! 산양이 피했어요. 다시 찾아봐요.'); SFX.play('warn');
+    if (Run.found && d < sd) { Run.stress += dt * (mv().bird ? 40 : 28); if (Run.stress >= 100) { Run.stress = 0; Run.safe = false; Run.scared = (Run.scared || 0) + 1; if (Run.scared >= 3) return finish('rescue', false, { msg: '산양이 세 번이나 놀라 다른 덤불로 피했어요. 놀란 동물은 더 멀리 숨어서 구조가 어려워져요.', tip: '빨간 점선 원 밖에서 멈추고, 센서로 관찰해요. AI 자동이라면 “다친 동물을 발견하면 → 거리 두기”를 첫 행동으로 넣어요.', rows: [['놀란 횟수', '3번']] }); logm(`😰 산양이 놀라서 다른 덤불로 피했어요 (${Run.scared}/3). 안전한 거리를 지켜요!`); toast('😰 너무 가까웠어요! 산양이 피했어요. 다시 찾아봐요.'); SFX.play('warn');
       const nb = Run.bushes.filter(x => x !== a); Run.ani = nb[Math.floor(Math.random() * nb.length)]; Run.found = false; Run.recorded = false; M1.refresh(); } }
     else Run.stress = Math.max(0, Run.stress - dt * 12);
+    { const f = $('#field'); if (f) Fx.edge(f, Run.stress > 15, Run.stress > 60 ? 'red' : 'yellow'); }
     $('#mhud').innerHTML = `${Run.found ? `<span class="hchip">↔️ 거리 ${Math.round(d)} ${d < sd ? '⚠️ 너무 가까워요' : '✅'}</span>` : '<span class="hchip">🔎 덤불을 살펴요</span>'}${mv().battery ? `<span class="hchip">🔋 ${Math.round(Run.bat ?? 100)}%</span>` : ''}`;
   },
   auto(d) {
@@ -247,16 +254,19 @@ const M2 = {
     const b = Run.bot, m = mv();
     moveBot(b, dt, M2.terr, Run.mode === 'auto' ? M2.auto() : null, (Run.bat ?? 100) > 0 ? 1 : .3);
     const inR = Run.reeds.some(r => b.x > r.x && b.x < r.x + r.w && b.y - 20 > r.y && b.y - 20 < r.y + r.h);
-    if (inR && !Run.inReed && m.id !== 'wings') { Run.reed++; logm(`🌿 수초를 밟았어요 (${Run.reed}). ${m.flora ? '궤도는 식물을 눌러요.' : ''}`); SFX.play('warn'); M2.refresh(); }
+    if (inR && !Run.inReed && m.id !== 'wings') { Run.reed++; Run.combo = 0; logm(`🌿 수초를 밟았어요 (${Run.reed}/2). ${m.flora ? '궤도는 식물을 눌러요.' : ''}`); SFX.play('hit'); misPop(b.x, b.y - 90, `🌿 수초 ${Run.reed}/2`, 'bad'); Fx.shake($('#field'), 4); M2.refresh(); }
     Run.inReed = inR;
     Run.fish.forEach((f, i) => { const near = Math.hypot(f.x - b.x, f.y - (b.y - 30)) < 75, quiet = Run.mode === 'auto' && ruleHas('trash', 'quiet');
-      if (near && !Run.inFish[i] && !quiet && !(m.id === 'wings' && b.mv === false)) { Run.fishHit++; logm(`🐟 물고기 떼가 놀랐어요 (${Run.fishHit}).`); SFX.play('warn'); M2.refresh(); } Run.inFish[i] = near; });
+      if (near && !Run.inFish[i] && !quiet && !(m.id === 'wings' && b.mv === false)) { Run.fishHit++; Run.combo = 0; logm(`🐟 물고기 떼가 놀랐어요 (${Run.fishHit}/2).`); SFX.play('hit'); misPop(f.x, f.y - 30, `🐟 놀람 ${Run.fishHit}/2`, 'bad'); Fx.shake($('#field'), 4); M2.refresh(); } Run.inFish[i] = near; });
     const grab = (who, isBot) => Run.items.forEach((it, k) => { if (it.got || Math.hypot(it.x - who.x, it.y - (who.y - 30)) > 55) { if (isBot) Run.hold[k] = 0; return; }
       if (isBot && m.id === 'wings') { Run.hold[k] = (Run.hold[k] || 0) + dt; if (Run.hold[k] < .8) { if (!Run.wingNote) { Run.wingNote = 1; logm('🪽 날개 로봇은 내려가서 멈춰야 주울 수 있어요. 잠깐 기다려요.'); } return; } }
-      it.got = true; Run.got.push({ ...it }); if (isBot) Run.claw = { x: it.x, y: it.y, t: .35, p: it.p }; SFX.play('pick'); M2.refresh(); });
+      it.got = true; Run.got.push({ ...it }); if (isBot) Run.claw = { x: it.x, y: it.y, t: .35, p: it.p }; SFX.play('coin');
+      const now = performance.now(); Run.combo = now - (Run.lastPick || 0) < 4000 ? (Run.combo || 0) + 1 : 1; Run.lastPick = now;   // 연속 수거는 기록만 (생태 보호가 먼저)
+      misPop(it.x, it.y - 30, Run.combo >= 2 ? `♻️ 연속 ${Run.combo} · 남은 ${8 - Run.got.length}` : `♻️ 남은 ${8 - Run.got.length}개`); M2.refresh(); });
     if (hasF('trash')) grab(b, true);
     if (Run.claw) Run.claw.t -= dt, Run.claw.t <= 0 && (Run.claw = null);
     if (Run.helper) { const h = Run.helper, it = Run.items.find(x => !x.got); if (it) { const dx = it.x - h.x, dy = it.y + 30 - h.y, d = Math.hypot(dx, dy) || 1; h.x += dx / d * 140 * dt; h.y += dy / d * 140 * dt; grab(h, false); } }
+    if (Run.reed > 2 || Run.fishHit > 2) { Run.phase = 'done'; return finish('river', false, { msg: `${Run.reed > 2 ? '수초를 3번 밟았어요. ' : ''}${Run.fishHit > 2 ? '물고기 떼를 3번 놀라게 했어요. ' : ''}허용 범위(2번)를 넘어서 바로 멈췄어요.`, tip: '수초(초록 무늬)는 돌아가고, 물고기 떼 가까이에서는 천천히 움직여요. AI 자동이라면 “쓰레기를 발견하면 → 조용히 다가가기”를 넣어요.', rows: [['모은 쓰레기', `${Run.got.length}/8`]] }); }
     if (Run.got.length === 8) {
       if (Run.reed > 2 || Run.fishHit > 2) { Run.phase = 'done'; return finish('river', false, { msg: `쓰레기는 모았지만 ${Run.reed > 2 ? '수초를 많이 밟았어요. ' : ''}${Run.fishHit > 2 ? '물고기를 많이 놀라게 했어요. ' : ''}생명을 지키며 청소하는 방법을 생각해 봐요. (자동이라면 “식물을 피해 돌아가기”·“조용히 기다리기” 규칙이 도움이 돼요)` }); }
       Run.phase = 'sort'; logm('♻️ 다 모았어요! 이제 종류별로 나눠요.'); M2.refresh(); }
@@ -328,6 +338,7 @@ const M3 = {
   update(dt, t) {
     if (Run.tempHelp > 0) { Run.tempHelp -= dt; if (Run.tempHelp <= 0) { Run.helpEnded = true; M3.refresh(); } }
     const b = Run.bot, d = Math.hypot(Run.fire.x - b.x, Run.fire.y - b.y);
+    { const f = $('#field'); if (f) Fx.edge(f, d < 360, d < 190 ? 'red' : 'yellow'); if (d < 190 && !Run.dangerNote) { Run.dangerNote = 1; SFX.play('danger'); misPop(b.x, b.y - 100, '🔥 위험 지역! 가까이 가지 말고 신고해요', 'bad'); } if (d > 260) Run.dangerNote = 0; }   // 산불에 가까울수록 화면 가장자리 경고
     moveBot(b, dt, M3.terr, Run.mode === 'auto' ? M3.auto() : null, (Run.bat ?? 100) > 0 ? 1 : .3);
     if (d < 90) { const a = Math.atan2(b.y - Run.fire.y, b.x - Run.fire.x); b.x = Run.fire.x + Math.cos(a) * 90; b.y = Run.fire.y + Math.sin(a) * 90; if (!Run.hotNote || t - Run.hotNote > 4) { Run.hotNote = t; toast('🔥 너무 뜨거워요! 로봇도 위험해요. 물러나요.'); SFX.play('warn'); Run.safe = false; } }
     if ((Run.uiT = (Run.uiT || 0) + dt) > .3) { Run.uiT = 0; M3.refresh(); }

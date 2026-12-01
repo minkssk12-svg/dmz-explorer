@@ -109,11 +109,36 @@ function movePreview(id) { const m = find('moves', id), lane = (k, ic, n) => { c
   return `<div class="mprev"><b>🔬 작은 시험 공간: ${m.n === '궤도' ? '무한궤도' : m.n}는 이렇게 움직여요</b>${lane('flat', '🛣️', '매끄러운 길')}${lane('rock', '🪨', '바위 길')}${lane('mud', '🟫', '진흙길')}${m.bird ? '<p class="tip">🪽 날개는 힘(배터리)을 많이 써요.</p>' : ''}</div>`; }
 
 /* 센서 체험: 덤불 뒤에 숨은 산양을 센서마다 다르게 알아봐요 */
+/* v7 센서 체험 미니 게임 (20~40초): 덤불 뒤에 숨은 동물 3마리를 센서로 찾아요. 센서마다 못 찾는 경우(한계)도 직접 겪어요. */
+const SG_HIDE = [{ id: 'goral', bush: 1, warm: true, cam: false, call: 4.2, say: '메에~' }, { id: 'frog', bush: 4, warm: false, cam: true, call: 2.6, say: '개굴!' }, { id: 'owl', bush: 5, warm: true, cam: false, call: 5.1, say: '부엉~' }];
+let SG = null;
 function senseLab() {
-  const t = senseTry, msg = { camera: '📷 카메라: 덤불 때문에 산양이 보이지 않아요.', heat: '🌡️ 열 감지: 따뜻한 몸의 위치가 주황색으로 보여요!', sound: '👂 소리 감지: “메에~” 울음소리가 나는 방향을 알려 줘요!' }[t] || '센서 버튼을 눌러 차이를 직접 확인해 봐요.';
-  return `<div class="sensebox"><div class="sscene ${t}"><span class="bush">🌳🌳🌳</span><span class="hidden-ani">${aniHTML(find('dex', 'goral'), 64)}</span><span class="heatblob"></span><span class="soundwave">🔊 ))) ← </span><span class="sbot">${robotHTML(R())}</span></div>
-    <div class="chips">${[['camera', '📷 카메라'], ['heat', '🌡️ 열 감지'], ['sound', '👂 소리 감지']].map(([k, n]) => `<button class="chip ${t === k ? 'on' : ''}" data-act="senseTry" data-v="${k}">${n}로 보기</button>`).join('')}</div><p class="tip">${msg}</p></div>`;
+  if (!SG) SG = { sensor: null, found: {}, t0: 0, msg: '센서를 하나 고르고, 동물이 숨어 있을 것 같은 덤불을 눌러요. (3마리)', tries: 0 };
+  const t = SG.sensor, nf = Object.keys(SG.found).length, done = nf >= 3;
+  const calling = id => { const h = SG_HIDE.find(x => x.id === id), tt = (performance.now() - (SG.t0 || performance.now())) / 1000; return (tt % h.call) < 1.2; };
+  return `<div class="sensebox sg"><div class="sg-field ${t || ''}" id="sgf">${[0, 1, 2, 3, 4, 5].map(b => { const h = SG_HIDE.find(x => x.bush === b), got = h && SG.found[h.id];
+      return `<button class="sg-bush ${got ? 'got' : ''} ${t === 'heat' && h && h.warm ? 'warm' : ''} ${b === 4 ? 'pond' : ''}" data-act="sgTap" data-v="${b}" aria-label="덤불 ${b + 1}">${got ? aniHTML(find('dex', h.id), 58) : t === 'camera' && h && h.cam ? `<span class="peek">${aniHTML(find('dex', h.id), 40)}</span>` : ''}<span class="leaf">${b === 4 ? '🌾' : '🌳'}</span>${t === 'sound' && h && !got ? `<span class="sg-call" data-id="${h.id}">🔊 ${h.say}</span>` : ''}</button>`; }).join('')}
+      <span class="sbot">${robotHTML(R())}</span>${done ? '<div class="sg-done">🎉 3마리 모두 찾았어요!</div>' : ''}</div>
+    <div class="chips">${[['camera', '📷 카메라'], ['heat', '🌡️ 열 감지'], ['sound', '👂 소리 감지']].map(([k, n]) => `<button class="chip ${t === k ? 'on' : ''}" data-act="senseTry" data-v="${k}">${n}</button>`).join('')}<span class="chip">🔎 ${nf}/3${SG.t0 && done ? ` · ${SG.time}초` : ''}</span></div>
+    <p class="tip" id="sgmsg">${SG.msg}</p>${done ? `<div class="ok"><b>센서마다 한계가 있어요</b><ul class="list"><li>📷 카메라: 덤불에 가려지면 못 봐요</li><li>🌡️ 열 감지: 몸이 차가운 개구리는 잘 안 보여요</li><li>👂 소리 감지: 동물이 조용하면 몰라요</li></ul>그래서 임무에 맞게 센서를 고르고, 여러 센서를 함께 쓰면 좋아요. <button class="btn white sm" data-act="sgReset">다시 하기</button></div>` : ''}</div>`;
 }
+A.senseTry = v => { if (!SG) senseLab(); SG.sensor = v; if (!SG.t0) SG.t0 = performance.now(); SFX.play('pick');
+  SG.msg = { camera: '📷 카메라: 눈에 보이는 것만 찾아요. 살짝 보이는 동물이 있나요?', heat: '🌡️ 열 감지: 따뜻한 몸이 숨어 있는 덤불이 주황색으로 빛나요!', sound: '👂 소리 감지: 울음소리가 나는 덤불을 잘 들어 봐요. (조용할 때는 기다려요)' }[v];
+  senseTry = v; Screens.lab.refresh(); sgTick(); };
+A.sgReset = () => { SG = null; Screens.lab.refresh(); };
+A.sgTap = v => { if (!SG) return; const b = +v, h = SG_HIDE.find(x => x.bush === b), t = SG.sensor; SG.tries++;
+  if (!t) { SG.msg = '먼저 아래에서 센서를 하나 골라요.'; return Screens.lab.refresh(); }
+  if (!h) { SG.msg = '이 덤불에는 아무도 없어요.'; SFX.play('click'); return Screens.lab.refresh(); }
+  if (SG.found[h.id]) return;
+  const can = t === 'camera' ? h.cam : t === 'heat' ? h.warm : true, name = find('dex', h.id).n;
+  if (!can) { SG.msg = t === 'camera' ? `📷 덤불에 가려서 카메라로는 보이지 않아요. 다른 센서를 써 봐요.` : `🌡️ ${name}은(는) 몸이 차가워서 열 감지로는 잘 안 보여요! 다른 센서를 써 봐요.`; SFX.play('warn'); return Screens.lab.refresh(); }
+  SG.found[h.id] = t; SFX.play('find'); SG.msg = `✅ ${{ camera: '📷 카메라', heat: '🌡️ 열 감지', sound: '👂 소리 감지' }[t]}로 ${name}을(를) 찾았어요!`;
+  if (Object.keys(SG.found).length >= 3) { SG.time = Math.round((performance.now() - SG.t0) / 1000); SFX.play('ok'); }
+  Screens.lab.refresh(); };
+/* 소리 감지: 울음소리는 동물마다 주기가 달라요 (조용할 때는 안 보여요) */
+function sgTick() { if (!SG || SG.sensor !== 'sound' || !$('#sgf')) return; const tt = (performance.now() - SG.t0) / 1000;
+  $$q('.sg-call').forEach(el => { const h = SG_HIDE.find(x => x.id === el.dataset.id); el.classList.toggle('on', (tt % h.call) < 1.3); }); Life.timeout(sgTick, 150); }
+const $$q = q => [...document.querySelectorAll(q)];
 
 /* 추천 부품: 이유를 보여 주고, 확인을 눌러야 장착돼요 */
 A.labRec = () => { const role = D.roles[st().role]; if (!role) { toast('먼저 로봇이 맡을 일을 골라요'); return; }
@@ -124,7 +149,6 @@ A.labRec = () => { const role = D.roles[st().role]; if (!role) { toast('먼저 �
 A.labRecOk = () => { const role = D.roles[st().role]; if (!role) return; R().sensors = role.rec.sensors.slice(0, D.maxSensors); R().funcs = role.rec.funcs.slice(0, D.maxFuncs); pickAnim(R().sensors[0]); closeModal(); Store.save(); SFX.play('snap'); toast('⭐ 추천 부품을 달았어요. 언제든 바꿀 수 있어요.'); Screens.lab.refresh(); };
 A.labSub = v => { st().l2.sub = v; Store.save(true); SFX.play('click'); Screens.lab.refresh(true); };
 A.labRange = () => { showRange = !showRange; Screens.lab.refresh(); };
-A.senseTry = v => { senseTry = v; SFX.play('pick'); Screens.lab.refresh(); };
 
 /* 규칙을 쉬운 문장으로 */
 function ruleSentence(r) { const c = find('conds', r.cond); return `${c.ic} <b>${c.n}</b> → ${r.acts.map(a => { const b = find('acts', a); return `<span class="${b.unsafe ? 'badtxt' : ''}">${b.ic} ${b.n}</span>`; }).join(' → ') || '<i>(행동을 아직 안 정했어요)</i>'}`; }
@@ -150,30 +174,64 @@ function guideView(lv) {
   ${st().rules.length ? `<div class="infobox"><b>🧠 내가 가르친 행동</b>${st().rules.map(r => `<div class="rsent">${ruleSentence(r)}</div>`).join('')}</div>` : ''}
   <div class="row"><button class="btn white" data-act="labFree" data-v="1">✏️ 내가 직접 규칙 만들기 (자유 설계)</button></div>`;
 }
+/* ---------- v7 안내형 규칙: 고르면 로봇이 바로 행동해요 (상황 보기 → 행동 고르기 → 로봇이 실제로 행동 → 결과 확인 → 저장·수정) ---------- */
+const ACTFX = {
+  distance: ['near', '↔️ 안전한 거리(빨간 원) 앞에서 멈췄어요'], observe: ['scan', '🔍 센서로 살펴봤어요'], record: ['pin', '📍 위치를 기록했어요'],
+  expert: ['call', '📨 관제센터와 전문가에게 정보를 보냈어요'], human: ['call', '📢 사람에게 알렸어요'], ask: ['ask', '🙋 “확인해 주세요!” 사람에게 물어봤어요'],
+  stop: ['halt', '⏸️ 그 자리에서 작동을 멈췄어요'], quiet: ['quiet', '🤫 소리를 줄이고 조용히 기다려요'], collect: ['grab', '🗑️ 쓰레기를 집게로 수거했어요'],
+  detour: ['detour', '↪️ 식물을 피해 빙 돌아갔어요'], guide: ['talk', '🗣️ “이쪽 길로 가세요” 부드럽게 안내했어요'], light: ['dim', '💡 불빛을 줄이자고 제안했어요']
+};
+function stageHTML(sc) {
+  return `<div class="gstage ${G.pos || ''}" id="gstage" data-fx=""><div class="gst-ctl" title="관제센터">🏢<small>관제센터</small></div><div class="gst-person">🧑‍🔬</div>
+    <div class="gst-tgt">${sc.pic}</div><div class="gst-ring"></div><div class="gst-bot">${robotHTML(R())}</div><div class="gst-fxl"></div><div class="gst-cap" id="gcap">${G.cap || '로봇이 무엇을 할지 골라 주세요'}</div></div>`;
+}
+/* 행동 하나를 무대에서 실행 (위험 행동은 여기까지 오지 않아요: 실행 전에 공통 안전 규칙이 막아요) */
+function playActs(acts, done) {
+  const st0 = $('#gstage'); if (!st0 || !acts.length) { done && done(); return; }
+  G.playing = true; document.querySelectorAll('.gopt,[data-act=gReplay]').forEach(b => b.disabled = true);
+  const one = k => { if (k >= acts.length) { G.playing = false; done && done(); return; }
+    const a = acts[k], fx = ACTFX[a] || ['go', find('acts', a).ic + ' ' + find('acts', a).n], el = $('#gstage'); if (!el) { G.playing = false; return; }
+    el.dataset.fx = ''; void el.offsetWidth; el.dataset.fx = fx[0]; if (fx[0] === 'near') { G.pos = 'near'; el.classList.add('near'); }
+    const cap = $('#gcap'); if (cap) cap.textContent = `${k + 1}. ${fx[1]}`; G.cap = fx[1]; SFX.play(fx[0] === 'call' || fx[0] === 'ask' ? 'boost' : 'pick');
+    Life.timeout(() => one(k + 1), 1500); };
+  one(0);
+}
 function sceneView() {
-  const sc = D.scenes[G.cond], q = sc.qs[G.qi];
+  const sc = D.scenes[G.cond];
+  if (G.doneRule) { const r = G.doneRule;
+    return `<div class="scene-guide"><div class="row" style="justify-content:space-between"><span class="lesson">${sc.ic} ${sc.t}</span><button class="btn white sm" data-act="gQuit">목록으로</button></div>${stageHTML(sc)}
+    <div class="rulecard"><div class="rc-when">${sc.ic} ${D.conds.find(c => c.id === r.cond) ? D.conds.find(c => c.id === r.cond).n : sc.t}</div>${r.acts.map(a => `<i>→</i><div class="rc-act"><span>${find('acts', a).ic}</span>${find('acts', a).n}</div>`).join('')}</div>
+    <p class="tip">✅ 저장했어요. 이 규칙은 3차시 실전 미션의 🤖 AI 자동 모드에서 그대로 쓰여요.</p>
+    <div class="row center"><button class="btn green big" data-act="gReplay" ${G.playing ? 'disabled' : ''}>▶ 규칙대로 시험해 보기</button><button class="btn white" data-act="gStart" data-v="${r.cond}">✏️ 다시 만들기</button><button class="btn white" data-act="gQuit">다른 상황 ▶</button></div></div>`; }
+  const q = sc.qs[G.qi];
   return `<div class="scene-guide"><div class="row" style="justify-content:space-between"><span class="lesson">${sc.ic} ${sc.t}</span><button class="btn white sm" data-act="gQuit">목록으로</button></div>
-  <div class="gpic">${sc.pic}<span class="gbot ${G.anim || ''}">${robotHTML(R())}</span></div>
+  ${stageHTML(sc)}
   ${G.msg ? `<div class="${G.msgBad ? 'warnbox' : 'ok'} gmsg">${G.msg}</div>` : ''}
   <p class="q big">${G.qi + 1}/${sc.qs.length}. ${q.q}</p>
-  <div class="gopts">${q.o.map((o, i) => `<button class="gopt" data-act="gPick" data-v="${i}">${o.t}</button>`).join('')}</div>
+  <div class="gopts">${q.o.map((o, i) => `<button class="gopt" data-act="gPick" data-v="${i}" ${G.playing ? 'disabled' : ''}>${o.t}</button>`).join('')}</div>
   ${G.acts.length ? `<p class="tip">지금까지: ${ruleSentence({ cond: G.cond, acts: G.acts })}</p>` : ''}</div>`;
 }
-A.gStart = c => { G = { cond: c, qi: 0, acts: [], msg: '', anim: '' }; SFX.play('click'); Screens.lab.refresh(true); };
+A.gStart = c => { G = { cond: c, qi: 0, acts: [], msg: '', pos: '', cap: '' }; SFX.play('click'); Screens.lab.refresh(true); };
 A.gQuit = () => { G = null; Screens.lab.refresh(true); };
 A.gPick = v => {
-  if (!G) return; const sc = D.scenes[G.cond], o = sc.qs[G.qi].o[+v], b = o.act ? find('acts', o.act) : null;
-  if (b && b.unsafe) { const core = D.core.find(x => x.id === b.unsafe); G.msg = `🛡️ <b>공통 안전 규칙 “${core.n}”</b>이 이 행동을 막았어요. ${b.why} 다른 방법을 골라 봐요.`; G.msgBad = 1; G.anim = 'stop'; SFX.play('warn'); return Screens.lab.refresh(); }
-  if (o.bad) { G.msg = `🤔 그렇게 하면… ${o.bad} 다시 생각해 봐요.`; G.msgBad = 1; G.anim = 'shake'; SFX.play('warn'); return Screens.lab.refresh(); }
-  G.acts.push(o.act); if (o.then && !G.acts.includes(o.then)) G.acts.push(o.then);
-  G.msg = '✅ ' + (o.show || '좋은 선택이에요!'); G.msgBad = 0; G.anim = 'go'; SFX.play('ok');
-  if (G.qi + 1 < sc.qs.length) { G.qi++; return Screens.lab.refresh(); }
-  // 모든 질문 끝 → 기존 규칙 데이터(cond → acts)로 저장 (같은 상황 규칙은 바꿔 써요)
-  const rules = st().rules, i = rules.findIndex(r => r.cond === G.cond), rule = { cond: G.cond, acts: G.acts.slice(0, D.maxActs) };
-  if (i >= 0) rules[i] = rule; else if (rules.length < D.maxRules) rules.push(rule); else { toast(`규칙은 ${D.maxRules}개까지예요. 자유 설계에서 하나를 지우고 다시 해요.`); G = null; return Screens.lab.refresh(); }
-  Store.save(); const sent = ruleSentence(rule); G = null; Screens.lab.refresh(true);
-  modal(`<div class="center"><h2>🧠 새 행동을 가르쳤어요!</h2><div class="rsent big">${sent}</div><p class="tip">이 규칙은 3차시 실전 미션의 AI 자동 모드에서 그대로 쓰여요.</p><div class="row center"><button class="btn green" data-act="close">좋아요 ▶</button>${Object.keys(st().tests).length ? '<button class="btn white" data-act="backTest" data-v="rule">🧪 규칙 시험으로 돌아가기</button>' : ''}</div></div>`);
+  if (!G || G.playing || G.doneRule) return; const sc = D.scenes[G.cond], o = sc.qs[G.qi].o[+v], b = o.act ? find('acts', o.act) : null;
+  if (b && b.unsafe) { const core = D.core.find(x => x.id === b.unsafe); G.msg = `🛡️ <b>공통 안전 규칙 “${core.n}”</b>이 실행 전에 막았어요. ${b.why} 다른 방법을 골라 봐요.`; G.msgBad = 1; G.cap = '🛡️ 위험한 행동은 실행하지 않아요'; SFX.play('warn'); Screens.lab.refresh(); const el = $('#gstage'); if (el) el.dataset.fx = 'shield'; return; }
+  if (o.bad) { G.msg = `🤔 그렇게 하면… ${o.bad} 다시 생각해 봐요.`; G.msgBad = 1; G.cap = '🤔 결과가 좋지 않아요'; SFX.play('warn'); Screens.lab.refresh(); const el = $('#gstage'); if (el) el.dataset.fx = 'oops'; return; }
+  const add = [o.act]; if (o.then && !G.acts.includes(o.then)) add.push(o.then);
+  G.acts.push(...add); G.msg = '✅ ' + (o.show || '좋은 선택이에요!'); G.msgBad = 0;
+  Screens.lab.refresh();
+  playActs(add, () => {
+    if (!G) return;
+    if (G.qi + 1 < sc.qs.length) { G.qi++; G.msg = ''; return Screens.lab.refresh(); }
+    // 모든 질문 끝 → 기존 규칙 데이터(cond → acts)로 저장 (같은 상황 규칙은 바꿔 써요)
+    const rules = st().rules, i = rules.findIndex(r => r.cond === G.cond), rule = { cond: G.cond, acts: G.acts.slice(0, D.maxActs) };
+    if (i >= 0) rules[i] = rule; else if (rules.length < D.maxRules) rules.push(rule); else { toast(`규칙은 ${D.maxRules}개까지예요. 자유 설계에서 하나를 지우고 다시 해요.`); G = null; return Screens.lab.refresh(); }
+    Store.save(); SFX.play('ok'); G.doneRule = rule; G.msg = ''; G.cap = '🧠 새 행동 규칙 완성!'; G.pos = ''; Screens.lab.refresh();
+  });
 };
+/* 저장된 규칙(st().rules)을 그대로 읽어 다시 실행해요 → 화면 연출이 실제 규칙과 연결돼요 */
+A.gReplay = () => { if (!G || !G.doneRule || G.playing) return; const r = st().rules.find(x => x.cond === G.doneRule.cond); if (!r) return; G.pos = ''; G.cap = ''; Screens.lab.refresh(); const el = $('#gstage'); if (el) el.classList.remove('near');
+  playActs(r.acts.filter(a => !find('acts', a).unsafe), () => { if (G) { G.cap = '✅ 규칙대로 끝까지 움직였어요!'; const c = $('#gcap'); if (c) c.textContent = G.cap; const b = $('[data-act=gReplay]'); if (b) b.disabled = false; SFX.play('ok'); } }); };
 A.backTest = v => { closeModal(); testSel = v; A.labStep(4); };
 A.labFree = v => { st().l2.free = v === '1'; Store.save(true); G = null; Screens.lab.refresh(true); };
 A.actMove = v => { const [i, k, d] = v.split(':').map(Number), a = st().rules[i].acts, j = k + d; if (j < 0 || j >= a.length) return; [a[k], a[j]] = [a[j], a[k]]; selRule = i; Store.save(); SFX.play('click'); Screens.lab.refresh(); };
@@ -359,7 +417,11 @@ function analysis(lv) {
 /* ---------- 동작 ---------- */
 const valid = [() => !!st().role, () => R().name.trim().length > 0 && !!R().move, () => R().sensors.length > 0 && R().funcs.length > 0,
   () => st().rules.length >= LV().rules && st().rules.every(r => r.acts.length > 0), () => LV().tests.every(id => V.testPass(st(), id)) && (!LV().course || V.testPass(st(), 'course')), () => true, () => true];
-function pickAnim(part) { snapPart = part; SFX.play('snap'); Life.timeout(() => { snapPart = ''; }, 700); }
+const TOOLFX = { trash: '🗑️ 집게 작동!', record: '📍 기록 장치 켜짐!', alarm: '🚨 경보 준비!', light: '💡 불빛 조절!', speaker: '🔊 안내 방송!', aid: '🩹 구급 상자 준비!', sample: '🧪 시료 채집!', drone: '🛸 드론 출발!' };
+function pickAnim(part) { snapPart = part; SFX.play('snap');
+  Life.timeout(() => { const rb = $('.rb'), w = rb && rb.closest('.labbg'); if (!w) return; const r = rb.getBoundingClientRect(), wr = w.getBoundingClientRect(), x = r.left - wr.left + r.width / 2, y = r.top - wr.top + r.height * .45;
+    Fx.burst(w, x, y, 'spark', 12); const nm = (D.funcs.find(f => f.id === part) && (TOOLFX[part] || '🛠️ ' + D.funcs.find(f => f.id === part).n + ' 장착!')) || (D.sensors.find(f => f.id === part) && '👀 ' + D.sensors.find(f => f.id === part).n + ' 장착!') || (D.moves.find(f => f.id === part) && '🛞 ' + D.moves.find(f => f.id === part).n + '(으)로 바꿨어요!') || '✨ 몸체 변경!'; Fx.float(w, x, y - 40, nm, 'good'); }, 30);
+  Life.timeout(() => { snapPart = ''; }, 700); }
 Object.assign(A, {
   labStep: v => { G = null; const s = st().l2, n = clamp(+v, 0, 6); if (n > s.step + 1 && !valid.slice(0, n).every(f => f())) { toast('앞 단계를 먼저 마쳐요'); return; } s.step = n; Store.save(true); running = false; Life.clear(); Screens.lab.refresh(true); },
   labNext: () => { const s = st().l2; if (!valid[s.step]()) return; A.labStep(s.step + 1); },

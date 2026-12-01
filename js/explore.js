@@ -1,6 +1,6 @@
 /* 1차시: DMZ의 비밀을 발견하라 — 탑뷰 RPG 탐험 · 만든 이: 민석쌤 */
 (function () {
-const G = window.WORLD_GRID, SC = G.scale, CW = G.cell * SC, W = G.w * SC, H = G.h * SC, CELL = 80, COLS = Math.ceil(W / CELL), ROWS = Math.ceil(H / CELL), SPEED = 240;
+const G = window.WORLD_GRID, SC = G.scale, CW = G.cell * SC, W = G.w * SC, H = G.h * SC, CELL = 80, COLS = Math.ceil(W / CELL), ROWS = Math.ceil(H / CELL), SPEED = 290, RUN = 380;   // v7: 걷기 240→290, 달리기(Shift·🏃 버튼) 380
 const walkAt = (x, y) => { const r = G.walk[Math.floor(y / CW)]; return !!r && r[Math.floor(x / CW)] === '1'; };
 const isRestricted = (x, y) => { const r = G.restrict[Math.floor(y / CW)]; return !!r && r[Math.floor(x / CW)] === '1'; };
 function snap(ix, iy) { // 그림 좌표 → 가장 가까운 걸을 수 있는 월드 좌표
@@ -32,10 +32,12 @@ const has = id => st().l1.found.includes(id);
 const LV = () => Klass.level(st().cls);
 const needSpots = () => LV().spots, needPieces = () => LV().pieces;
 
+/* 획득 카드: 화면 가운데에 잠깐 튀어나왔다가 수첩 쪽으로 날아가요 */
+function getCard(pic, name, sub, kind = 'dex') { const w = $('#app'); if (!w) return; w.querySelectorAll('.getcard').forEach(x => x.remove()); const c = document.createElement('div'); c.className = 'getcard ' + kind; c.innerHTML = `<div class="gpic">${pic}</div><b>${name}</b><small>${sub}</small>`; w.appendChild(c); setTimeout(() => c.classList.add('fly'), 1500); setTimeout(() => c.remove(), 2200); }
 function addFound(id, silent) {
   if (has(id)) return false;
   st().l1.found.push(id); Store.save(); SFX.play('find');
-  const d = find('dex', id); if (!silent) toast(`${aniHTML(d, 34)} <b>${d.n}</b>을(를) 탐험 수첩에 기록했어요!`);
+  const d = find('dex', id); if (!silent) { getCard(`${aniHTML(d, 64)}`, d.n, '탐험 수첩에 기록!'); }
   hud(); return true;
 }
 
@@ -55,26 +57,41 @@ function nearest() {
   return best;
 }
 
+let dust = [], lastDt = .016;
 function step(dt) {
-  const v = Input.vec(); const sp = SPEED * dt;
+  lastDt = dt;
+  const v = Input.vec(), run = Input.running(), top = run ? RUN : SPEED;
+  // 짧은 가속·감속 (출발 약 0.1초, 멈춤 약 0.08초)
+  const k = Math.min(1, dt * ((v.x || v.y) ? 11 : 14)); P.vx = (P.vx || 0) + (v.x * top - (P.vx || 0)) * k; P.vy = (P.vy || 0) + (v.y * top - (P.vy || 0)) * k;
+  if (Math.abs(P.vx) < 4) P.vx = 0; if (Math.abs(P.vy) < 4) P.vy = 0;
+  const spd = Math.hypot(P.vx, P.vy);
+  if (spd > 0) {
+    // 빠르게 움직여도 벽을 뚫지 않도록 8px 이하로 나눠서 검사해요
+    const n = Math.max(1, Math.ceil(spd * dt / 8)), sx = P.vx * dt / n, sy = P.vy * dt / n;
+    for (let i = 0; i < n; i++) {
+      const nx = P.x + sx, ny = P.y + sy;
+      if (!blocked(nx, P.y)) P.x = nx; else { P.vx = 0; if (isRestricted(nx + Math.sign(sx) * 20, P.y)) warnRestrict(); }
+      if (!blocked(P.x, ny)) P.y = ny; else { P.vy = 0; if (isRestricted(P.x, ny + Math.sign(sy) * 20)) warnRestrict(); }
+    }
+  }
   if (v.x || v.y) {
-    const nx = P.x + v.x * sp, ny = P.y + v.y * sp;
-    if (!blocked(nx, P.y)) P.x = nx; else if (isRestricted(nx + v.x * 20, P.y)) warnRestrict();
-    if (!blocked(P.x, ny)) P.y = ny; else if (isRestricted(P.x, ny + v.y * 20)) warnRestrict();
-    if (v.x) P.face = v.x > 0 ? 1 : -1; P.dir = Math.abs(v.x) > Math.abs(v.y) ? (v.x < 0 ? 2 : 3) : (v.y < 0 ? 1 : 0); P.walk += dt * 9; P.moving = true;
-  } else P.moving = false;
+    if (v.x) P.face = v.x > 0 ? 1 : -1; P.dir = Math.abs(v.x) > Math.abs(v.y) ? (v.x < 0 ? 2 : 3) : (v.y < 0 ? 1 : 0);
+    P.walk += dt * (run ? 15 : 10); P.moving = true; P.running = run;
+    if (run && Math.random() < dt * 14) dust.push({ x: P.x - P.vx * .03 + (Math.random() - .5) * 16, y: P.y + 6, t: .45 });
+  } else { P.moving = spd > 20; P.running = false; }
+  dust = dust.filter(d => (d.t -= dt) > 0);
   if (v.x || v.y) {
     reveal(P.x, P.y);
   }
   // 동반 로봇
   const tx = P.x - P.face * 46, ty = P.y + 10; bot.x += (tx - bot.x) * Math.min(1, dt * 4); bot.y += (ty - bot.y) * Math.min(1, dt * 4);
   // 줍기
-  PIECES.forEach(([x, y], i) => { if (!st().l1.pieces.includes(i) && Math.hypot(x - P.x, y - P.y) < 46) { st().l1.pieces.push(i); Store.save(); SFX.play('pick'); toast(`📜 평화 이야기 조각 「${D.story[i].t}」을(를) 찾았어요! ${needPieces().includes(i) ? '' : '(추가 조각)'}`); hud(); } });
+  PIECES.forEach(([x, y], i) => { if (!st().l1.pieces.includes(i) && Math.hypot(x - P.x, y - P.y) < 46) { st().l1.pieces.push(i); Store.save(); SFX.play('coin'); getCard('📜', `「${D.story[i].t}」`, `평화 이야기 조각${needPieces().includes(i) ? '' : ' (추가)'} ${st().l1.pieces.length}개째!`, 'story'); hud(); } });
   ITEMS.forEach(o => { if (!has(o.id) && Math.hypot(o.x - P.x, o.y - P.y) < 52) addFound(o.id); });
   // 발자국
   const t = st().l1.acts.forestTrail;
   if (t != null && t < TRAIL.length) { const [x, y] = TRAIL[t]; if (Math.hypot(x - P.x, y - P.y) < 46) { st().l1.acts.forestTrail = t + 1; Store.save(); SFX.play('pick'); toast(t + 1 < TRAIL.length ? `🐾 발자국 ${t + 1}/${TRAIL.length} — 다음 발자국을 찾아요` : '🐾 바위 위에 무언가가 있어요! 가까이 가서 조용히 관찰해요.'); } }
-  D.spots.forEach(sp => { if (!st().l1.visited.includes(sp.id) && Math.hypot(sp.wx - P.x, sp.wy - P.y) < 170) { st().l1.visited.push(sp.id); Store.save(true); hud(); } });
+  D.spots.forEach(sp => { if (!st().l1.visited.includes(sp.id) && Math.hypot(sp.wx - P.x, sp.wy - P.y) < 170) { st().l1.visited.push(sp.id); Store.save(true); hud(); const w = $('#app'); if (w) Fx.title(w, `${sp.ic} ${sp.n}`, '새로운 장소 발견!'); SFX.play('find'); } });
   if (P.moving) moveT += dt; events(dt);
   guideT -= dt; if (guideT <= 0) { guideT = .4; guide = findPath(nextTarget()); }
   near = nearest();
@@ -93,7 +110,9 @@ let warnT = 0; function warnRestrict() { const n = performance.now(); if (n - wa
 
 function draw(now) {
   const w = cv.width / dpr, h = cv.height / dpr, z = w < 700 ? .8 : 1, vw = w / z, vh = h / z;
-  cam.x = clamp(P.x - vw / 2, 0, Math.max(0, W - vw)); cam.y = clamp(P.y - vh / 2, 0, Math.max(0, H - vh));
+  // 카메라: 진행 방향을 조금 앞서 보면서 부드럽게 따라가요
+  const tx = clamp(P.x + (P.vx || 0) * .18 - vw / 2, 0, Math.max(0, W - vw)), ty = clamp(P.y + (P.vy || 0) * .12 - vh / 2, 0, Math.max(0, H - vh));
+  if (!cam.init) { cam.x = tx; cam.y = ty; cam.init = true; } else { const ck = Math.min(1, lastDt * 7); cam.x += (tx - cam.x) * ck; cam.y += (ty - cam.y) * ck; }
   ctx.setTransform(dpr * z, 0, 0, dpr * z, 0, 0); ctx.imageSmoothingEnabled = false;
   if (WORLD && WORLD.complete && WORLD.naturalWidth) ctx.drawImage(WORLD, cam.x / SC, cam.y / SC, vw / SC, vh / SC, 0, 0, vw, vh);
   else { ctx.fillStyle = '#93d77d'; ctx.fillRect(0, 0, vw, vh); ctx.fillStyle = '#3f7d3f88'; for (let y = Math.floor(cam.y / CW); y * CW < cam.y + vh; y++) for (let x = Math.floor(cam.x / CW); x * CW < cam.x + vw; x++) if (!walkAt(x * CW + 1, y * CW + 1)) ctx.fillRect(x * CW - cam.x, y * CW - cam.y, CW, CW); }
@@ -122,6 +141,7 @@ function draw(now) {
   if (ev && ev.draw) ev.draw(tt);
   const r = st().robot.move ? st().robot : { body: 0, move: 'wheel', sensors: ['camera'], funcs: [] };
   ctx.drawImage(robotImage(r), bot.x - 30, bot.y - 62, 58, 60);
+  dust.forEach(d => { ctx.globalAlpha = d.t * 1.6; ctx.fillStyle = '#e6d3a3'; const r = 4 + (0.45 - d.t) * 18; ctx.fillRect(Math.round(d.x - r / 2), Math.round(d.y - r / 2 - (0.45 - d.t) * 14), r, r); }); ctx.globalAlpha = 1;
   const fr = P.moving ? 1 + Math.floor(P.walk) % 6 : 0;
   if (!drawHero(ctx, P.x, P.y + 8, P.dir || 0, fr, 84)) drawHeroFallback(P.x, P.y, P.face, P.walk);
   ctx.restore();
@@ -276,11 +296,11 @@ let scope = null;
 function telescope(s) {
   modal(`${spotHead(s)}<div class="scope" id="scope"><img src="assets/telescope.webp" alt="" onerror="this.style.display='none'">
   ${SCOPE.map((t, i) => `<div class="tgt" id="tg${i}" style="left:${t.x}%;top:${t.y}%">${aniHTML(find('dex', t.id), t.s)}</div>`).join('')}
-  <div class="reeds" aria-hidden="true"></div><div class="lens" id="lens"></div><div class="focus" id="focus"><i></i></div><div class="flash" id="flash"></div></div>
+  <div class="reeds" aria-hidden="true"></div><div class="lens" id="lens"></div><div class="focus" id="focus"><i></i></div><div class="flash" id="flash"></div><div class="shut" id="shut"></div><div class="chal" id="chal" hidden></div><div class="streak" id="streak"></div></div>
   <div class="row"><button class="btn green big" id="shoot" data-act="shoot" disabled>📸 찰칵!</button><p class="tip" style="flex:1">👆 손가락으로 망원경을 움직여 동물에 렌즈를 맞추고 잠시 기다려요. 초점 게이지가 차면 촬영해요. 동물이 수풀 뒤로 숨으면 기다려 줘요. (두루미 + 다른 생물 2종)</p></div>
   <p class="need-shot">🎯 꼭 찍을 것: <b>두루미</b> + 다른 새 2종 · ⌨️ 방향키/WASD 조준 · Space/F 촬영 · 👆 손가락으로 조준 + 📸 버튼</p>
-  <div id="scopeInfo"></div><div id="scopeList" class="chips">${scopeList()}</div><div class="row end"><button class="btn white" data-act="close">닫기</button></div>`, 'wide');
-  const sc = $('#scope'); scope = { lx: 50, ly: 50, focus: 0, target: -1, t0: performance.now(), lastShot: performance.now(), wasReady: false };
+  <div id="scopeInfo"></div><div id="scopeList" class="chips">${scopeList()}</div><div class="row end">${done('wetland') ? `<button class="btn blue" data-act="photoChal">⏱️ 30초 사진 도전 (선택)${(st().l1.games && st().l1.games.photo && st().l1.games.photo.best) ? ` · 최고 ${st().l1.games.photo.best.score}점` : ''}</button>` : ''}<button class="btn white" data-act="close">닫기</button></div>`, 'wide');
+  const sc = $('#scope'); scope = { lx: 50, ly: 50, focus: 0, target: -1, t0: performance.now(), lastShot: performance.now(), wasReady: false, streak: 0, bd: 99, prevX: {}, chal: null };
   // 키보드: 방향키·WASD로 조준, Space·F로 촬영 / 촬영 버튼은 손가락을 대는 순간 찍혀서 조준과 동시에 누를 수 있어요
   Life.on(window, 'keydown', e => { if (!$('#scope')) return; const k = e.key.toLowerCase(); if (k === ' ' || k === 'f') { e.preventDefault(); e.stopPropagation(); A.shoot(); } }, true);
   Life.on($('#shoot'), 'pointerdown', e => { e.preventDefault(); A.shoot(); });
@@ -293,10 +313,14 @@ function telescope(s) {
     const slow = Math.min(1, .45 + tt / 60);               // 처음에는 새가 천천히 움직여요
     sc.style.setProperty('--lx', scope.lx + '%'); sc.style.setProperty('--ly', scope.ly + '%'); sc.classList.toggle('assist', assist);
     let best = -1, bd = 1e9; const r = sc.getBoundingClientRect();
-    SCOPE.forEach((t, i) => { const [a, b] = t.path, k = (Math.sin(tt * t.sp * 6 * slow + i) + 1) / 2, x = a[0] + (b[0] - a[0]) * k, y = a[1] + (b[1] - a[1]) * k;
+    const cm = scope.chal ? 1.35 : 1;   // 도전 모드에서만 조금 더 빨라요
+    SCOPE.forEach((t, i) => { const [a, b] = t.path, ph = tt * t.sp * 6 * slow * cm + i + Math.sin(tt * .7 + i) * .6, k = (Math.sin(ph) + 1) / 2, x = a[0] + (b[0] - a[0]) * k, y = a[1] + (b[1] - a[1]) * k + Math.sin(tt * 2.1 + i) * .8;   // 속도와 방향이 조금씩 바뀌어요
       const hid = (tt + i * 1.7) % (t.hide[0] + t.hide[1]) > t.hide[0]; const el = $('#tg' + i); el.style.left = x + '%'; el.style.top = y + '%'; el.classList.toggle('hid', hid); el.classList.toggle('got', has(t.id));
-      const d = Math.hypot((x - scope.lx) / 100 * r.width, (y - 4 - scope.ly) / 100 * r.height); if (!hid && d < (assist ? 120 : 75) && d < bd) { bd = d; best = i; }
+      const px = scope.prevX[i]; if (px != null && Math.abs(x - px) > .002) el.classList.toggle('flip', x - px < 0); scope.prevX[i] = x;   // 움직이는 방향을 바라봐요
+      const d = Math.hypot((x - scope.lx) / 100 * r.width, (y - 4 - scope.ly) / 100 * r.height); if (!hid && d < (assist ? 120 : 75) && d < bd) { bd = d; best = i; } 
       if (assist && !hid && t.id === 'crane' && !has('crane') && d < 160) { scope.lx += (x - scope.lx) * dt * 1.5; scope.ly += (y - 4 - scope.ly) * dt * 1.5; } });
+    scope.bd = bd;
+    if (scope.chal) { const left = Math.min(30, Math.max(0, 30 - (now - scope.chal.t0) / 1000)), ch = $('#chal'); if (ch) ch.textContent = `⏱️ ${Math.ceil(left)}초 · 📸 ${scope.chal.score}점`; if (left <= 0) photoChalEnd(); }
     if (best >= 0 && best === scope.target) scope.focus = Math.min(100, scope.focus + dt * (assist ? 110 : 80)); else { scope.target = best; scope.focus = Math.max(0, scope.focus - dt * 120); }
     const ready = scope.focus >= 100; if (ready && !scope.wasReady) SFX.play('pick'); scope.wasReady = ready;   // 촬영 가능: 조준점이 초록색 + 효과음
     $('#focus i').style.width = scope.focus + '%'; $('#focus').classList.toggle('ready', ready); sc.classList.toggle('ready', ready); $('#shoot').disabled = !ready;
@@ -307,12 +331,27 @@ function scopeList() { return SCOPE.map(t => { const d = find('dex', t.id); retu
 A.shoot = () => {
   if (!scope || scope.focus < 100 || scope.target < 0) return;
   const t = SCOPE[scope.target], d = find('dex', t.id), first = !has(t.id);
-  SFX.play('shutter'); const f = $('#flash'); f.classList.remove('on'); void f.offsetWidth; f.classList.add('on'); scope.focus = 0; scope.lastShot = performance.now();
+  SFX.play('shutter'); const f = $('#flash'); f.classList.remove('on'); void f.offsetWidth; f.classList.add('on'); const sh = $('#shut'); sh.classList.remove('on'); void sh.offsetWidth; sh.classList.add('on'); setTimeout(() => SFX.play('coin'), 160);
+  const q = scope.bd < 28 ? 3 : scope.bd < 52 ? 2 : 1, qt = ['', '⭐ 조금 흐려요', '⭐⭐ 선명해요', '⭐⭐⭐ 아주 선명해요!'][q];   // 사진 품질: 렌즈 가운데에 가까울수록 선명
+  const since = (performance.now() - scope.lastShot) / 1000; scope.streak = since < 8 ? scope.streak + 1 : 1; scope.focus = 0; scope.lastShot = performance.now();
+  const sk = $('#streak'); if (sk) { sk.textContent = scope.streak >= 2 ? `연속 촬영 ×${scope.streak}` : ''; sk.classList.remove('pop'); void sk.offsetWidth; sk.classList.add('pop'); }
+  if (scope.chal && performance.now() >= scope.chal.t0) { scope.chal.score += q + (scope.streak >= 2 ? 1 : 0); scope.chal.shots++; }
   if (first) addFound(t.id, true);
-  $('#scopeInfo').innerHTML = `<div class="photo pcard ${first ? 'new' : ''}">${aniHTML(d, 90)}<div><b class="jua">${first ? '📖 도감에 새로 등록!' : '📷 다시 찍었어요'} ${d.n}</b><p>${d.f}</p></div></div>`;
+  $('#scopeInfo').innerHTML = `<div class="photo pcard ${first ? 'new' : ''}">${aniHTML(d, 90)}<div><b class="jua">${first ? '📖 도감에 새로 등록!' : '📷 다시 찍었어요'} ${d.n}</b><p class="qual q${q}">${qt}</p><p>${d.f}</p></div></div>`;
   $('#scopeList').innerHTML = scopeList();
   if (has('crane') && SCOPE.filter(x => has(x.id)).length >= 3 && !done('wetland')) { st().l1.acts.wetland = true; Store.save(); hud(); SFX.play('ok'); toast('💧 습지 관찰 완료! 더 찍어 봐도 좋아요.'); }
 };
+
+/* 선택: 30초 사진 도전 (필수 촬영을 마친 뒤에만 · 개인 최고 기록만 남겨요 · 실패 없음) */
+A.photoChal = () => { if (!scope || !done('wetland')) return; scope.chal = { t0: performance.now(), score: 0, shots: 0 }; scope.streak = 0; const ch = $('#chal'); ch.hidden = false; const sc = $('#scope'); countdownLite(sc); };
+function countdownLite(sc) { scope.chal.t0 = performance.now() + 2000; const c = document.createElement('div'); c.className = 'cdown'; sc.appendChild(c); let n = 2; const tick = () => { if (!c.isConnected) return; c.textContent = n > 0 ? n : 'GO!'; c.classList.remove('pop'); void c.offsetWidth; c.classList.add('pop'); SFX.play(n > 0 ? 'tick' : 'go'); if (n-- > 0) setTimeout(tick, 1000); else setTimeout(() => c.remove(), 500); }; tick(); }
+function photoChalEnd() {
+  const c = scope.chal; scope.chal = null; const ch = $('#chal'); if (ch) ch.hidden = true;
+  const s = st(); s.l1.games = s.l1.games || {}; const g = s.l1.games.photo = s.l1.games.photo || { tries: 0 }; g.tries++; const prev = g.best, better = c.score > 0 && (!prev || c.score > prev.score);
+  if (better) g.best = { score: c.score, shots: c.shots, at: Date.now() }; Store.save(true);
+  GameResult.show({ type: 'clear', title: 'TIME UP!', sub: '30초 사진 도전', stars: c.score >= 14 ? 3 : c.score >= 8 ? 2 : 1, rows: [['찍은 사진', `${c.shots}장`], ['점수', `${c.score}점`]], best: better ? '개인 최고 기록 갱신!' : prev ? `개인 최고: ${prev.score}점` : '사진을 찍으면 기록이 남아요',
+    meaning: '새를 놀라게 하지 않고 멀리서 관찰하면 새들의 자연스러운 모습을 담을 수 있어요.', buttons: [{ t: '↺ 다시 도전', fn: () => A.photoChal() }, { t: '닫기', fn: () => {} }] });
+}
 
 /* 숲: 발자국 추적 */
 function forestAct(s) {
@@ -440,10 +479,11 @@ Screens.explore = {
     root.innerHTML = `<canvas id="world" aria-label="DMZ 탐험 지도. 조이스틱이나 방향키로 움직여요."></canvas><div id="hud" class="hud"></div>
     <canvas id="mini" class="mini" width="230" height="130" aria-label="미니맵. 누르면 빠른 이동과 도움말" data-act="lost"></canvas>
     <div class="joy" id="joy" aria-label="이동 조이스틱"><div class="knob"></div></div>
-    <button id="actbtn" class="actbtn" disabled>가까이 가면 활동할 수 있어요</button>
-    <div class="keyhint">⌨️ 방향키·WASD 이동 · 스페이스/E 활동</div>`;
+    <button id="actbtn" class="actbtn" disabled>가까이 가면 활동할 수 있어요</button><button id="runbtn" class="runbtn" aria-label="달리기 (누르고 있기)">🏃<small>달리기</small></button>
+    <div class="keyhint">⌨️ 방향키·WASD 이동 · Shift 달리기 · 스페이스/E 활동</div>`;
     cv = $('#world'); ctx = cv.getContext('2d'); mm = $('#mini'); mctx = mm.getContext('2d'); miniBG = null; resize(); Life.on(window, 'resize', resize);
-    joystick($('#joy'));
+    joystick($('#joy')); cam.init = false; dust = []; P.vx = P.vy = 0;
+    const rb = $('#runbtn'); Life.on(rb, 'pointerdown', e => { e.preventDefault(); rb.setPointerCapture(e.pointerId); Input.run = true; rb.classList.add('on'); }); ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(ev => Life.on(rb, ev, () => { Input.run = false; rb.classList.remove('on'); }));
     const ab = $('#actbtn'); Life.on(ab, 'pointerdown', e => { e.preventDefault(); if (!ab.disabled) interact(); }); // 조이스틱과 동시에 누를 수 있게
     Life.on(ab, 'keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); interact(); } });
     Input.onAction = interact; hud();
@@ -452,5 +492,5 @@ Screens.explore = {
   },
   leave() { clearInterval(obsTimer); scope = null; if (fog && st()) { st().l1.fog = fog.join(''); st().l1.pos = { x: Math.round(P.x), y: Math.round(P.y) }; Store.save(true); } }
 };
-window.__explore = { blocked, PIECES, TRAIL, GORAL, ITEMS, CAMP, setPos: (x, y) => { P.x = x; P.y = y; reveal(x, y); }, pos: () => [Math.round(P.x), Math.round(P.y)] };
+window.__explore = { blocked, PIECES, TRAIL, GORAL, ITEMS, CAMP, setPos: (x, y) => { P.x = x; P.y = y; reveal(x, y); }, pos: () => [Math.round(P.x), Math.round(P.y)], raw: () => [P.x, P.y] };
 })();

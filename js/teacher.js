@@ -86,6 +86,8 @@ function dash() {
     <div class="chips">${Object.entries(D.roles).map(([k, r]) => { const x = pr.roles[k]; return x.assigned ? `<span class="chip on">${r.ic} ${r.n} · ${x.assigned}명</span>` : `<button class="chip ${x.cover ? 'on' : ''}" data-act="tCover" data-v="${k}">${x.cover ? '✅' : '⬜'} ${r.ic} ${r.n} 공동 활동 확인</button>`; }).join('')}</div>
     <p class="tip">공동 목표는 네 역할 모두 최소한의 기여가 있어야 완성돼요. 빈 역할은 ① 학생 진행 표에서 다른 학생에게 대체 역할을 배정하거나 ② 반 전체가 그 역할의 활동을 함께 한 뒤 여기서 확인해요.</p>
     <label class="l">1차시 선택 미니게임 <small>(두루미의 긴 여행 · 두 마음을 잇는 다리)</small></label><div class="chips"><button class="chip ${set.games !== false ? 'on' : ''}" data-act="tGames">${set.games !== false ? '✅ 보이기' : '⬜ 숨기기 (시간이 부족할 때)'}</button></div>
+    <label class="l">🎮 게임 조작 난이도 <small>(학습 분량과 별개 · 학급 점수·배지에 영향 없음 · 학생이 게임에서 바꿀 수도 있어요)</small></label><div class="chips">${Object.entries(PLAY_LV).map(([k, x]) => `<button class="chip ${(set.play || 'normal') === k ? 'on' : ''}" data-act="tPlay" data-v="${k}">${x.n}</button>`).join('')}</div>
+    <label class="l">🔊 효과음 · ✨ 화면 효과</label><div class="chips"><button class="chip ${set.sound !== false ? 'on' : ''}" data-act="tSound">${set.sound !== false ? '🔊 효과음 켜짐' : '🔇 효과음 꺼짐 (학급 전체)'}</button><button class="chip ${set.fx === 'less' ? 'on' : ''}" data-act="tFx">${set.fx === 'less' ? '✨ 화면 효과 줄임 (흔들림·입자 최소)' : '✨ 화면 효과 보통'}</button></div>
     <label class="l">평화 공동 조사 대체 활동 승인 <small>(짝이 없거나 기기 문제가 있는 학생)</small></label>
     <div class="chips">${Array.from({ length: +set.size || 0 }, (_, i) => i + 1).map(n => `<button class="chip sm ${(set.alt || {})[n] ? 'on' : ''}" data-act="tAlt" data-v="${n}">${(set.alt || {})[n] ? '✅' : ''}${n}</button>`).join('')}</div>
     <p class="tip">승인한 학생은 가상 조사팀 정보로 지도를 완성하고 「선생님 승인 대체 활동」으로 기록돼요. 실제 친구 협력(온라인·직접 대화)과 따로 표시돼요.</p>
@@ -135,6 +137,9 @@ Object.assign(A, {
     else if (k === 'course') c.course = !c.course; else if (k === 'strict') c.strict = x; else c[k] = +x;
     save(s); redraw(); },
   tAlt: v => { const s = Klass.settings(cls); s.alt = Object.assign({}, s.alt, { [v]: !(s.alt || {})[v] }); if (!s.alt[v]) delete s.alt[v]; save(s); redraw(); },
+  tPlay: v => { const s = Klass.settings(cls); s.play = v; save(s); redraw(); },
+  tSound: () => { const s = Klass.settings(cls); s.sound = s.sound === false; save(s); redraw(); },
+  tFx: () => { const s = Klass.settings(cls); s.fx = s.fx === 'less' ? 'full' : 'less'; save(s); redraw(); },
   tGames: () => { const s = Klass.settings(cls); s.games = s.games === false; save(s); redraw(); },
   tCover: v => { const s = Klass.settings(cls); s.cover = Object.assign({}, s.cover, { [v]: !(s.cover || {})[v] }); save(s); redraw(); },
   tRoleMode: v => { const s = Klass.settings(cls); s.roleMode = v; save(s); redraw(); },

@@ -322,11 +322,13 @@ const SFX = {
   ctx: null, on: !LS.get('mute', false),
   toggle() { this.on = !this.on; LS.set('mute', !this.on); return this.on; },
   play(name) {
-    if (!this.on) return;
+    if (!this.on || (window.Store && Store.st && window.Klass && Klass.settings(Store.st.cls).sound === false)) return;
     try {
       this.ctx = this.ctx || new (window.AudioContext || window.webkitAudioContext)();
       const seq = { click: [[660, .05]], find: [[784, .08], [988, .08], [1319, .16]], ok: [[523, .1], [659, .1], [784, .1], [1047, .24]],
-        fail: [[330, .12], [262, .22]], shutter: [[1800, .03], [900, .05]], snap: [[180, .04], [520, .07]], warn: [[440, .1], [349, .16]], pick: [[880, .06], [1175, .08]] }[name] || [[440, .05]];
+        fail: [[330, .12], [262, .22]], shutter: [[1800, .03], [900, .05]], snap: [[180, .04], [520, .07]], warn: [[440, .1], [349, .16]], pick: [[880, .06], [1175, .08]],
+        over: [[392, .16], [330, .16], [262, .18], [196, .4]], clear: [[523, .09], [659, .09], [784, .09], [1047, .12], [1319, .3]], coin: [[988, .05], [1568, .12]],
+        hit: [[150, .08], [110, .12]], tick: [[1200, .03]], go: [[523, .08], [1047, .22]], boost: [[440, .06], [660, .06], [880, .14]], danger: [[880, .08], [660, .08]] }[name] || [[440, .05]];
       let t = this.ctx.currentTime;
       seq.forEach(([f, d]) => { const o = this.ctx.createOscillator(), g = this.ctx.createGain(); o.type = 'triangle'; o.frequency.value = f; g.gain.setValueAtTime(.16, t); g.gain.exponentialRampToValueAtTime(.001, t + d); o.connect(g).connect(this.ctx.destination); o.start(t); o.stop(t + d + .02); t += d * .9; });
     } catch (e) {}
@@ -335,27 +337,30 @@ const SFX = {
 
 /* ---------- 조작: 키보드 + 가상 조이스틱 ---------- */
 const Input = {
-  keys: {}, joy: { x: 0, y: 0 }, onAction: null,
+  keys: {}, joy: { x: 0, y: 0 }, onAction: null, run: false,
+  running() { return !!(this.keys.shift || this.run); },
   vec() {
     let x = this.joy.x, y = this.joy.y; const k = this.keys;
     if (k.arrowleft || k.a) x -= 1; if (k.arrowright || k.d) x += 1; if (k.arrowup || k.w) y -= 1; if (k.arrowdown || k.s) y += 1;
     const m = Math.hypot(x, y); return m > 1 ? { x: x / m, y: y / m } : { x, y };
   },
-  reset() { this.keys = {}; this.joy = { x: 0, y: 0 }; }
+  reset() { this.keys = {}; this.joy = { x: 0, y: 0 }; this.run = false; }
 };
 addEventListener('keydown', e => {
   if (/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return;
   const k = e.key.toLowerCase();
   if (['arrowleft', 'arrowright', 'arrowup', 'arrowdown', 'w', 'a', 's', 'd'].includes(k)) { Input.keys[k] = true; if (k.startsWith('arrow')) e.preventDefault(); }
-  if ((k === ' ' || k === 'e' || k === 'enter') && Input.onAction && !$('#modal').innerHTML) { e.preventDefault(); Input.onAction(); }
+  if (k === 'shift') Input.keys.shift = true;
+  if ((k === ' ' || k === 'e' || k === 'enter') && Input.onAction && !uiBlocked()) { e.preventDefault(); Input.onAction(); }
 });
 addEventListener('keyup', e => { Input.keys[e.key.toLowerCase()] = false; });
 addEventListener('blur', () => Input.reset());
+document.addEventListener('visibilitychange', () => { if (document.hidden) Input.reset(); });
 function joystick(base) {
   const knob = base.querySelector('.knob'); let id = null;
   const set = (x, y) => { Input.joy = { x, y }; knob.style.transform = `translate(${x * 42}px,${y * 42}px)`; };
-  const move = e => { const r = base.getBoundingClientRect(); let x = (e.clientX - r.left - r.width / 2) / (r.width / 2), y = (e.clientY - r.top - r.height / 2) / (r.height / 2); const m = Math.hypot(x, y); if (m > 1) { x /= m; y /= m; } set(x, y); };
-  base.addEventListener('pointerdown', e => { id = e.pointerId; base.setPointerCapture(id); move(e); });
+  const move = e => { const r = base.getBoundingClientRect(); let x = (e.clientX - r.left - r.width / 2) / (r.width / 2), y = (e.clientY - r.top - r.height / 2) / (r.height / 2); const m = Math.hypot(x, y); if (m > 1) { x /= m; y /= m; } if (m < .12) { x = 0; y = 0; } set(x, y); };
+  base.addEventListener('pointerdown', e => { e.preventDefault(); id = e.pointerId; base.setPointerCapture(id); move(e); });
   base.addEventListener('pointermove', e => { if (e.pointerId === id) move(e); });
   const end = e => { if (e.pointerId === id) { id = null; set(0, 0); } };
   base.addEventListener('pointerup', end); base.addEventListener('pointercancel', end);
@@ -459,3 +464,73 @@ window.Screens = window.Screens || {}; window.A = window.A || {}; window.IN = wi
 document.addEventListener('input', e => { const k = e.target.dataset && e.target.dataset.in; if (k && IN[k]) IN[k](e.target.value, e.target); });
 Object.assign(window, { $, $$, esc, rid, find, clamp, LS, Life, Store, Klass, Score, Submit, Sync, SFX, Input, joystick, robotSVG, robotImage, robotHTML, drawAni, aniHTML, partHTML, drawHero, drawProp, propHTML, propSVG, Sprites, Assets, V, toast, modal, closeModal, stars, summary, decodeCode, sha, newStudent, migrate, DEMO_CLS, TEST_DEPS, MIS_DEPS });
 })();
+
+
+/* ======================================================================
+   v7 공통 게임 시스템 — 상태 · 카운트다운 · 일시 정지 · 효과 · 결과 화면
+   ====================================================================== */
+/* 일반 팝업(#modal)이나 결과 화면(#result)이 떠 있으면 게임 입력을 막아요 */
+function uiBlocked() { return !!($('#modal') && $('#modal').innerHTML) || !!($('#result') && $('#result').innerHTML); }
+/* 교사 설정: 효과음(sound) · 화면 효과(fx: full/less) · 조작 난이도(play: help/normal/challenge) */
+const GameCfg = {
+  set() { return Store.st ? Klass.settings(Store.st.cls) : {}; },
+  fxLess() { return this.set().fx === 'less' || matchMedia('(prefers-reduced-motion: reduce)').matches; },
+  level(game) { const own = Store.st && Store.st.play && Store.st.play[game]; return own || this.set().play || 'normal'; },
+  setOwn(game, lv) { const s = Store.st; s.play = s.play || {}; s.play[game] = lv; Store.save(true); }
+};
+const PLAY_LV = { help: { n: '🤝 도움 모드', d: '느린 속도 · 넓은 통로 · 넉넉한 체력' }, normal: { n: '🙂 기본 모드', d: '표준 속도 · 알맞은 장애물' }, challenge: { n: '🔥 도전 모드', d: '빠른 속도 · 좁은 통로 · 최고 기록 도전' } };
+/* 게임 상태: READY → COUNTDOWN → PLAYING ⇄ PAUSED → CLEAR / GAME_OVER (끝난 뒤에는 다시 시작할 때만 바뀌어요) */
+function GameSM(onChange) {
+  return { s: 'READY',
+    set(n) { if (this.s === n) return false; if ((this.s === 'CLEAR' || this.s === 'GAME_OVER') && !['READY', 'COUNTDOWN'].includes(n)) return false; const o = this.s; this.s = n; onChange && onChange(n, o); return true; },
+    is(...a) { return a.includes(this.s); }, get live() { return this.s === 'PLAYING'; }, get over() { return this.s === 'CLEAR' || this.s === 'GAME_OVER'; } };
+}
+/* 3·2·1·GO! (wrap 안에 겹쳐 그려요) */
+function countdown(wrap, done) {
+  const el = document.createElement('div'); el.className = 'cdown'; wrap.appendChild(el); let n = 3;
+  const tick = () => { if (!el.isConnected) return; if (n > 0) { el.textContent = n; el.classList.remove('pop'); void el.offsetWidth; el.classList.add('pop'); SFX.play('tick'); n--; Life.timeout(tick, 650); }
+    else { el.textContent = 'GO!'; el.classList.add('go'); el.classList.remove('pop'); void el.offsetWidth; el.classList.add('pop'); SFX.play('go'); Life.timeout(() => el.remove(), 550); done(); } };
+  tick();
+}
+/* 일시 정지 버튼·P/Esc 키·다른 탭으로 가면 자동 정지 */
+function pauseCtl(sm, wrap, opt = {}) {
+  const show = () => { if (!sm.set('PAUSED')) return; Input.reset(); const d = document.createElement('div'); d.className = 'pausebox'; d.innerHTML = `<div class="panel center"><h2>⏸ 일시 정지</h2><p>${opt.note || '준비되면 계속해요.'}</p><div class="row center"><button class="btn green big" data-pz="go">▶ 계속하기</button>${opt.retry ? '<button class="btn white" data-pz="retry">↺ 처음부터</button>' : ''}<button class="btn white" data-pz="exit">${opt.exitLabel || '◀ 나가기'}</button></div></div>`; wrap.appendChild(d);
+    d.addEventListener('click', e => { const b = e.target.closest('[data-pz]'); if (!b) return; d.remove(); if (b.dataset.pz === 'go') { sm.set('PLAYING'); opt.resume && opt.resume(); } else if (b.dataset.pz === 'retry') opt.retry(); else opt.exit(); }); };
+  Life.on(document, 'visibilitychange', () => { if (document.hidden && sm.live) show(); });
+  Life.on(window, 'keydown', e => { const k = e.key.toLowerCase(); if ((k === 'p' || k === 'escape') && sm.live && !uiBlocked()) { e.preventDefault(); show(); } });
+  return show;
+}
+/* 화면 효과: 흔들림(짧게·약하게), 가장자리 경고, 파티클 (효과 줄이기 설정 반영) */
+const Fx = {
+  shake(el, amp = 6, ms = 220) { if (!el || GameCfg.fxLess()) return; el.animate([{ transform: 'translate(0,0)' }, { transform: `translate(${amp}px,${-amp / 2}px)` }, { transform: `translate(${-amp}px,${amp / 2}px)` }, { transform: 'translate(0,0)' }], { duration: ms }); },
+  edge(wrap, on, color = 'red') { let v = wrap.querySelector('.edgewarn'); if (!v) { v = document.createElement('div'); v.className = 'edgewarn'; wrap.appendChild(v); } v.dataset.c = color; v.classList.toggle('on', !!on); },
+  burst(wrap, x, y, kind = 'spark', n = 10) { if (GameCfg.fxLess()) n = Math.min(n, 4); for (let i = 0; i < n; i++) { const p = document.createElement('i'); p.className = 'fxp ' + kind; const a = Math.random() * Math.PI * 2, d = 30 + Math.random() * 60; p.style.left = x + 'px'; p.style.top = y + 'px'; p.style.setProperty('--dx', Math.cos(a) * d + 'px'); p.style.setProperty('--dy', Math.sin(a) * d + 'px'); wrap.appendChild(p); setTimeout(() => p.remove(), 800); } },
+  float(wrap, x, y, text, cls = '') { const f = document.createElement('b'); f.className = 'fxf ' + cls; f.textContent = text; f.style.left = x + 'px'; f.style.top = y + 'px'; wrap.appendChild(f); setTimeout(() => f.remove(), 1000); },
+  title(wrap, big, small = '') { wrap.querySelectorAll('.stitle').forEach(x => x.remove()); const t = document.createElement('div'); t.className = 'stitle'; t.innerHTML = `<b>${big}</b>${small ? `<small>${small}</small>` : ''}`; wrap.appendChild(t); setTimeout(() => t.remove(), 2200); }
+};
+/* ---------- 결과 화면: 일반 팝업과 분리된 #result (바깥 클릭·Esc로 닫히지 않아요, 버튼으로만 진행) ---------- */
+const GameResult = {
+  el() { let r = $('#result'); if (!r) { r = document.createElement('div'); r.id = 'result'; document.body.appendChild(r); } return r; },
+  open() { return !!($('#result') && $('#result').innerHTML); },
+  hide() { const r = $('#result'); if (r) r.innerHTML = ''; },
+  /* o: { type: 'over'|'clear'|'stage', title, sub, reason, rows:[[이름, 값]], tip, badge, best, meaning, stars, grade, buttons:[{t, act, v, cls}] , delay } */
+  show(o) {
+    const r = this.el(), over = o.type === 'over', d = o.delay != null ? o.delay : over ? 600 : 350, less = GameCfg.fxLess();
+    r.innerHTML = `<div class="rs-dim ${over ? 'over' : 'clear'}"></div>`; SFX.play(over ? 'fail' : 'ok');
+    setTimeout(() => { if (!r.innerHTML) return; SFX.play(over ? 'over' : 'clear');
+      const stars = o.stars != null ? `<div class="rs-stars">${[1, 2, 3].map(i => `<span class="${i <= o.stars ? 'on' : ''}" style="animation-delay:${.15 * i}s">★</span>`).join('')}</div>` : '';
+      r.innerHTML = `<div class="rs-dim ${over ? 'over' : 'clear'} on"></div>${!over && !less ? '<div class="rs-conf">' + Array.from({ length: 36 }, (_, i) => `<i style="left:${Math.random() * 100}%;animation-delay:${Math.random() * .8}s;background:${['#ffd84d', '#7ccf6a', '#5bc0eb', '#ff8fa3', '#b28dff'][i % 5]}"></i>`).join('') + '</div>' : ''}
+      <div class="rs-box ${over ? 'over' : 'clear'}" role="alertdialog" aria-modal="true" aria-label="${o.title}">
+        <div class="rs-title">${o.title}</div>${o.sub ? `<div class="rs-sub">${o.sub}</div>` : ''}${stars}${o.grade ? `<div class="rs-grade">개인 등급 <b>${o.grade}</b></div>` : ''}
+        ${o.reason ? `<p class="rs-reason">${over ? '❗ ' : ''}${o.reason}</p>` : ''}
+        ${o.rows && o.rows.length ? `<table class="rs-rows">${o.rows.map(([a, b]) => `<tr><th>${a}</th><td>${b}</td></tr>`).join('')}</table>` : ''}
+        ${o.best ? `<p class="rs-best">🏆 ${o.best}</p>` : ''}${o.badge ? `<p class="rs-badge">🏅 ${o.badge}</p>` : ''}
+        ${o.meaning ? `<p class="rs-meaning">“${o.meaning}”</p>` : ''}${o.tip ? `<p class="rs-tip">💡 다음 도전 도움말: ${o.tip}</p>` : ''}${o.extra || ''}
+        <div class="row center rs-btns">${(o.buttons || []).map((b, i) => `<button class="btn ${b.cls || (i === 0 ? (over ? 'orange' : 'green') : 'white')} ${i === 0 ? 'big' : ''}" data-rs="${i}">${b.t}</button>`).join('')}</div></div>`;
+      r.querySelectorAll('[data-rs]').forEach(btn => btn.addEventListener('click', () => { const b = o.buttons[+btn.dataset.rs]; SFX.play('click'); GameResult.hide(); if (b.fn) b.fn(); else if (b.act) A[b.act](b.v); }));
+      const f = r.querySelector('[data-rs="0"]'); if (f) f.focus();
+    }, d);
+  }
+};
+/* 개인 기록(학급 점수와 무관): 이전 성공 기록은 실패로 덮어쓰지 않아요 */
+function gameRec(id) { const s = Store.st; s.l1.games = s.l1.games || {}; const g = s.l1.games[id] = Object.assign({ found: true, done: false, tries: 0, fails: 0 }, s.l1.games[id]); g.best = g.best || {}; return g; }
