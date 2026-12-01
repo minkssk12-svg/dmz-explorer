@@ -56,7 +56,7 @@ let misWide = false;   // 게임 화면을 넓게 보는 모드 (설명·기록 
 A.misWide = () => { misWide = !misWide; const m = $('.mis'); if (m) m.classList.toggle('wide', misWide); const b = $('.sidetog'); if (b) b.textContent = misWide ? '📋 패널 펼치기' : '▶ 패널 접기'; dispatchEvent(new Event('resize')); };
 function shell(id, field) {
   const m = find('missions', id);
-  return `<div class="mis ${misWide ? 'wide' : ''}"><div class="field" id="field">${field}</div><button class="btn white sm sidetog" data-act="misWide" aria-label="설명 패널 접기·펼치기">${misWide ? '📋 패널 펼치기' : '▶ 패널 접기'}</button><div class="side"><div class="row" style="justify-content:space-between"><span class="lesson">${m.ic} 출동 미션</span><button class="btn white sm" data-act="misHelp">❓</button></div><h2>${m.n}</h2>
+  return `<div class="mis ${misWide ? 'wide' : ''}"><div class="field" id="field">${field}</div><button class="btn white sm sidetog" data-act="misWide" aria-label="설명 패널 접기·펼치기">${misWide ? '📋 패널 펼치기' : '▶ 패널 접기'}</button><div class="side"><div class="row" style="justify-content:space-between"><span class="lesson">${m.ic} 출동 미션</span><button class="btn white sm" data-act="misHelp" aria-label="어떻게 해요?">❓ 어떻게 해요?</button></div><h2>${m.n}</h2>
   <div class="row" style="gap:6px">${robotMini()}</div><div id="mside"></div><div class="log" id="mlog"><p>관제센터 연결 완료. 출동!</p></div>
   <div class="row"><button class="btn white sm" data-act="go" data-v="control">◀ 관제센터</button><button class="btn white sm" data-act="misRetry" data-v="${id}">처음부터</button></div></div></div>`;
 }
@@ -672,7 +672,7 @@ Screens.control = {
     if (!V.l2(s, lv) || !s.role) { const miss = V.l2Missing(s, lv); root.innerHTML = `<div class="center-box panel"><div class="bigemoji">🤖</div><h2>먼저 2차시 로봇을 등록해요</h2><p>관제센터에서는 내가 만든 로봇이 출동해요.</p>${miss.length ? `<p class="warnbox">남은 것: ${miss.join(', ')}</p>` : !s.l2.reg ? '<p class="infobox">연구소 마지막 단계에서 “등록하기”를 눌러요.</p>' : ''}<button class="btn green" data-act="go" data-v="lab">로봇 연구소로</button></div>`; return; }
     if (Sync.mode === 'server') ClassData.load(s.cls);
     const role = D.roles[s.role], req = V.reqMissions(s, lv), miss = Submit.canSubmit(s), sc = Score.calc(s), mode = Klass.settings(s.cls).roleMode;
-    root.innerHTML = `<div class="head"><div><span class="lesson">3차시 · DMZ 공동 수호 작전</span><h1 class="title">${role.ic} ${role.n} 출동!</h1><p class="sub">필수 미션 ${req.length}개를 해결하고, 시간이 남으면 선택 미션도 도와요. 빠르기보다 안전한 판단이 중요해요.</p></div>
+    root.innerHTML = `<div class="head"><div><span class="lesson">3차시 · DMZ 공동 수호 작전 <button class="btn white sm" data-act="ctlHelp">❓ 어떻게 해요?</button></span><h1 class="title">${role.ic} ${role.n} 출동!</h1><p class="sub">필수 미션 ${req.length}개를 해결하고, 시간이 남으면 선택 미션도 도와요. 빠르기보다 안전한 판단이 중요해요.</p></div>
       <div class="count">🕊️ ${sc.p} · 🌱 ${sc.l}</div></div>
     <div class="hub"><div class="panel"><img class="ctlimg" src="assets/control.jpg" alt="관제센터에 모인 탐험대원과 로봇" onerror="this.remove()">${robotCardHTML(s)}<div class="row" style="margin-top:10px"><button class="btn white sm" data-act="go" data-v="lab">🛠️ 로봇·규칙 고치기</button>${mode !== 'teacher' ? '<button class="btn white sm" data-act="roleChange">임무 바꾸기</button>' : ''}</div>
       <div class="${miss.length ? 'infobox' : 'ok'}" style="margin-top:12px">${miss.length ? `📮 제출 전 남은 활동: ${miss.join(' · ')}` : s.submittedVer ? (s.submittedVer === s.ver ? '✅ 제출 완료! 다시 도전해서 바뀐 결과는 자동으로 갱신돼요.' : '🔄 바뀐 결과가 제출에 반영됐어요.') : '모든 필수 활동을 마쳤어요. 제출할 수 있어요!'}
@@ -681,6 +681,7 @@ Screens.control = {
     <h2 style="margin-top:16px">선택 미션</h2><div class="mgrid">${D.missions.filter(m => !req.includes(m.id)).map(m => mcard(m.id, false)).join('')}</div></div></div>`;
   }
 };
+A.ctlHelp = () => modal(`<h2>❓ 관제센터에서는 어떻게 해요?</h2><div class="helpflow"><div class="hstep"><span>🎯</span><p><b>필수 미션</b> 카드를 눌러 출동해요</p></div><i>→</i><div class="hstep"><span>🤖</span><p>내 로봇이 <b>내가 만든 규칙</b>대로 움직여요</p></div><i>→</i><div class="hstep"><span>🛠️</span><p>잘 안 되면 연구소에서 로봇·규칙을 고쳐요</p></div><i>→</i><div class="hstep"><span>📮</span><p>필수 미션을 마치면 우리 반 DMZ에 제출해요</p></div></div><p class="tip">💡 빠르게 끝내는 것보다 생명을 지키고 안전하게 판단하는 것이 더 중요해요.</p><div class="row end"><button class="btn green" data-act="close">알겠어요</button></div>`);
 function mcard(id, req) { const m = find('missions', id), r = st().missions[id], ok = V.misValid(st(), id), stale = V.misStale(st(), id);
   return `<button class="mcard ${req ? 'req' : ''} ${ok ? 'done' : ''}" data-act="go" data-v="m-${id}"><span class="ic">${m.ic}</span><b>${m.n}</b><small>${m.d}</small><small>${ok ? `✅ 성공 ${r.safe ? '· 🛡️ 안전' : ''} · 도전 ${r.tries}번` : stale ? '🔄 로봇·규칙이 바뀌어 다시 확인해요' : r ? `🔄 도전 ${r.tries}번` : req ? '⭐ 필수' : '선택'}</small></button>`; }
 document.addEventListener('sprites', () => { if (Run && location.hash === '#m-birds' && $('#nightbox') && !Run.flock) M4.refresh(); });

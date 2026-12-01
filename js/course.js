@@ -16,7 +16,7 @@ function init() {
   const critters = [{ a: 13, x: 2000, y: 360, vx: 25 }, { a: 23, x: 2160, y: 330, vx: -18 }, { a: 13, x: 2250, y: 470, vx: 20 }];
   const targets = [{ k: 'warm', a: 4, n: '덤불 속 삵', x: 1560, y: 200 }, { k: 'visible', a: 5, n: '노루', x: 1620, y: 470 }, { k: 'sound', ic: '🎵', n: '새소리', x: 1720, y: 150 },
     { k: 'smoke', ic: '💨', n: '희미한 연기', x: 1800, y: 360 }, { k: 'pollution', ic: '🛢️', n: '기름 섞인 물', x: 1860, y: 510 }];
-  S = { bot: { x: 140, y: 300 }, bat: 100, time: 0, zt: {}, hits: 0, flowerHits: 0, disturb: 0, trace: [], rocks, flowers, critters, targets, done: false, warnT: 0, started: false, slow: false };
+  S = { bot: { x: 140, y: 300 }, bat: 100, time: 0, zt: {}, hits: 0, flowerHits: 0, disturb: 0, trace: [], rocks, flowers, critters, targets, done: false, warnT: 0, started: false, slow: false, practice: 0, moved: 0 };
 }
 // 조건과 행동이 연결된 규칙만 실행해요 (다른 상황에 넣은 행동은 여기서 쓰지 않아요)
 const ruleOf = c => st().rules.find(r => r.cond === c);
@@ -43,6 +43,7 @@ function update(dt) {
   let sp = 260 * m.speed[z.terr] * (S.bat > 0 ? 1 : .3);
   // 규칙에 따른 자동 반응: 생물 가까이에서 속도 줄이기
   const nearC = S.critters.find(c => Math.hypot(c.x - b.x, c.y - b.y) < 140);
+  if (S.practice < 2) { S.moved += Math.hypot(v.x, v.y) * dt; if (S.practice === 0 && S.moved > 1.2) { S.practice = 2; SFX.play('ok'); toast('✅ 연습 끝! 이제 출발선을 넘어 평지로 가요 ▶', 2600); } }
   S.slow = false;
   if (nearC) { const fa = firstAct('flora', ['quiet', 'distance', 'stop', 'observe']), bad = unsafeIn('flora');
     if (bad.length) traceAdd({ key: 'unsafe', sense: '🐸 작은 생물이 가까이 있어요', rule: `${bad[0].ic} ${bad[0].n}`, act: '🛡️ [공통 안전 규칙] 위험한 행동이라 실행하지 않았어요', bad: true });
@@ -65,9 +66,14 @@ function update(dt) {
     const fa = o.k === 'smoke' ? firstAct('fire', ['record', 'human', 'expert']) : null;
     if (fa) o.rec = true;
     traceAdd({ key: o.n, sense: `📡 ${o.n} (${by.map(s => s.n).join('·')})`, rule: o.k === 'smoke' ? (fa ? `🔥 산불 위험 신호 → ${find('acts', fa).n}` : '— (산불 규칙에 알리기·기록 없음)') : '—', act: fa ? (fa === 'record' ? '위치를 기록했어요' : '관제센터에 알렸어요') : '찾았어요 → 📍 버튼으로 기록할 수 있어요' }); courseBtns(); } } });
+  if (S.practice < 2 && b.x > 310) b.x = 310;   // 연습을 마치기 전에는 출발 구역 안에서만 움직여요
   if (b.x > 2320 && !S.done && !S.goalWarn) { const m = missing(); if (!m.length) finish(); else { S.goalWarn = true; SFX.play('warn');
     modal(`<h2>🏁 도착했지만 아직 남은 활동이 있어요</h2><ul class="list">${m.map(x => `<li>${x}</li>`).join('')}</ul><p class="tip">처음부터 다시 하지 않아도 돼요. 뒤로 돌아가서 남은 활동을 하고 다시 도착해요.</p><div class="row end"><button class="btn green" data-act="close">계속하기</button></div>`); } }
   if (b.x < 2240) S.goalWarn = false;
+  const un = S.targets.filter(o => !sens.some(x => x.see.includes(o.k)) && !o.seen && Math.hypot(o.x - b.x, o.y - b.y) < 420), hbtn = $('#cbtns [data-act=courseHelpReq]');
+  if (hbtn) hbtn.classList.toggle('pulse', un.length > 0);
+  const nx = S.practice < 2 ? '🎮 연습: 조이스틱(방향키)으로 로봇을 조금 움직여 봐요' : un.length ? '🤝 내 센서로는 못 찾는 대상이 근처에 있어요 → 도움 요청 버튼' : (missing()[0] || '🏁 도착 지점으로 가요');
+  const nh = $('#cnext'); if (nh && nh.textContent !== '👉 다음: ' + nx) nh.textContent = '👉 다음: ' + nx;
   const hb = $('#chud'); if (hb) hb.innerHTML = `<span class="hchip">📍 ${zoneAt(b.x).n}</span><span class="hchip">🔋 ${Math.round(S.bat)}%</span><span class="hchip">📡 ${S.targets.filter(o => o.seen && !o.byHelp).length}/${need().can} (찾을 수 있는 것)</span><span class="hchip">📍 ${S.targets.filter(o => o.rec).length}</span><span class="hchip">🌸 보호 ${S.hits ? '⚠️ ' + S.hits : '✅'}</span>${S.slow ? '<span class="hchip on">🐢 규칙대로 천천히</span>' : ''}`;
 }
 
@@ -122,6 +128,7 @@ function finish() {
   ${S.trace.length ? traceHTML(S.trace.slice(-6)) : ''}
   <div class="row end"><button class="btn white" data-act="courseRetry">다시 시험</button><button class="btn green" data-act="courseBack">연구소로 ▶</button></div>`, 'wide');
 }
+A.courseZone = () => { if (!S || !S.started) return; const z = zoneAt(S.bot.x); S.bot.x = z.x0 + 40; S.bot.y = 300; S.goalWarn = false; SFX.play('click'); toast(`↺ ${z.n} 처음으로 돌아왔어요. (안전 기록은 그대로 남아요)`, 2600); };
 A.courseRetry = () => { closeModal(); render(); };
 A.courseBack = () => { closeModal(); st().l2.step = Math.max(st().l2.step, 5); Store.save(true); go('lab'); };
 A.courseStart = () => { closeModal(); S.started = true; SFX.play('ok'); courseBtns(); };
@@ -141,7 +148,7 @@ Screens.course = {
     if (!R().move || !R().sensors.length) { root.innerHTML = `<div class="center-box panel"><h2>먼저 로봇을 조립해요</h2><button class="btn green" data-act="go" data-v="lab">연구소로</button></div>`; return; }
     init(); document.body.classList.add('play', 'mission'); root.className = 'playwrap';
     root.innerHTML = `<div class="cwrap"><canvas id="ccv"></canvas><div class="mhud" id="chud"></div><div class="ctrace" id="ctrace"></div>
-      <div class="joy" id="mjoy"><div class="knob"></div></div><div class="cbtns" id="cbtns"></div><div class="ctop"><button class="btn white sm" data-act="courseHelp">❓ 도움말</button><button class="btn white sm" data-act="go" data-v="lab">◀ 연구소</button></div></div>`;
+      <div class="joy" id="mjoy"><div class="knob"></div></div><div class="cbtns" id="cbtns"></div><div class="cnext" id="cnext"></div><div class="ctop"><button class="btn white sm" data-act="courseHelp">❓ 어떻게 해요?</button><button class="btn white sm" data-act="courseZone">↺ 이 구역 다시</button><button class="btn white sm" data-act="go" data-v="lab">◀ 연구소</button></div></div>`;
     cv = $('#ccv'); g = cv.getContext('2d');
     const fit = () => { const r = cv.parentElement.getBoundingClientRect(), d = Math.min(2, devicePixelRatio || 1); cv.width = r.width * d; cv.height = r.height * d; cv._d = d; };
     fit(); Life.on(window, 'resize', fit); joystick($('#mjoy'));

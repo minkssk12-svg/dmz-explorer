@@ -44,10 +44,13 @@ function reveal(x, y) {
   for (let cy = r0; cy <= r1; cy++) for (let cx = c0; cx <= c1; cx++) { const i = cy * COLS + cx; if (!fog[i] && Math.hypot(cx * CELL + 40 - x, cy * CELL + 40 - y) < r) { fog[i] = 1; fogDirty = true; } }
 }
 
+/* 선택 미니게임: 습지(철새 촬영 완료 뒤)와 평화 전망대(활동 완료 뒤)에 나타나요 */
+function gameSpots() { if (!window.Games) return []; return [['crane', 'wetland', 150, -40], ['bridge', 'tower', -150, 60]].filter(([id]) => Games.available(id)).map(([id, sp, dx, dy]) => { const s = D.spots.find(x => x.id === sp); const [x, y] = snap(s.x + dx / 2, s.y + dy / 2); return { id, x, y }; }); }
 function nearest() {
   let best = null;
   D.spots.forEach(s => { const d = Math.hypot(s.wx - P.x, s.wy - P.y); if (d < 120 && (!best || d < best.d)) best = { d, kind: 'spot', s }; });
   if (SECRET.on && Math.hypot(SECRET.x - P.x, SECRET.y - P.y) < 110) best = { d: 0, kind: 'secret' };
+  gameSpots().forEach(gs => { const d = Math.hypot(gs.x - P.x, gs.y - P.y); if (d < 90 && (!best || d < best.d)) best = { d, kind: 'game', g: gs }; });
   if (st().l1.acts.forestTrail >= TRAIL.length && !has('goral')) { const d = Math.hypot(GORAL.ix - P.x, GORAL.iy - P.y); if (d < 170) best = { d, kind: 'goral' }; }
   return best;
 }
@@ -81,6 +84,7 @@ function step(dt) {
     if (near && near.kind === 'spot') label = done(near.s.id) ? `${near.s.ic} ${near.s.n} 다시 보기` : `${near.s.ic} ${near.s.act}`;
     if (near && near.kind === 'goral') label = '🤫 조용히 관찰하기';
     if (near && near.kind === 'secret') label = '✨ 숨은 관찰 지점 살피기';
+    if (near && near.kind === 'game') label = `🎮 ${GAME_INFO[near.g.id].n} 도전하기`;
     btn.disabled = !label; btn.textContent = label || '가까이 가면 활동할 수 있어요';
   }
   saveT += dt; if (saveT > 3) { saveT = 0; if (fogDirty) { st().l1.fog = fog.join(''); fogDirty = false; } st().l1.pos = { x: Math.round(P.x), y: Math.round(P.y) }; Store.save(true); }
@@ -106,6 +110,7 @@ function draw(now) {
     label(s.n, s.wx, s.wy - 56);
   });
   if (SECRET.on) { ctx.font = '40px serif'; ctx.fillText('✨', SECRET.x, SECRET.y + Math.sin(tt * 5) * 4); }
+  gameSpots().forEach(gs => { const done = Games.found(gs.id) && (st().l1.games || {})[gs.id] && st().l1.games[gs.id].done; ctx.fillStyle = done ? '#ffd84d' : '#b28dff'; ctx.strokeStyle = '#1e4a2c'; ctx.lineWidth = 4; ctx.beginPath(); ctx.roundRect(gs.x - 26, gs.y - 26, 52, 52, 12); ctx.fill(); ctx.stroke(); ctx.font = '30px serif'; ctx.fillStyle = '#000'; ctx.fillText(done ? '🏅' : '🎮', gs.x, gs.y + 2 + Math.sin(tt * 4) * 2); label(GAME_INFO[gs.id].n, gs.x, gs.y - 44); });
   PIECES.forEach(([x, y], i) => { if (!st().l1.pieces.includes(i)) { const b = Math.sin(tt * 4 + i) * 4; ctx.fillStyle = '#fff6'; ctx.beginPath(); ctx.arc(x, y, 26, 0, 7); ctx.fill(); ctx.font = '32px serif'; ctx.fillStyle = '#000'; ctx.fillText('📜', x, y + b); } });
   ITEMS.forEach(o => { if (!has(o.id)) { const d = find('dex', o.id), b = Math.sin(tt * 2 + o.x) * 3; ctx.fillStyle = '#0002'; ctx.beginPath(); ctx.ellipse(o.x, o.y + 4, 22, 7, 0, 0, 7); ctx.fill(); if (!drawAni(ctx, d.a, o.x, o.y + 6 + b, 62)) { ctx.font = '34px serif'; ctx.fillStyle = '#000'; ctx.fillText(d.ic || '❔', o.x, o.y - 14 + b); } } });
   const t = st().l1.acts.forestTrail;
@@ -207,7 +212,7 @@ function hud() {
   el.innerHTML = `<div class="hud-l">${D.spots.filter(x => needSpots().includes(x.id)).map(x => `<span class="hchip ${done(x.id) ? 'on' : ''}">${done(x.id) ? '✅' : s.l1.visited.includes(x.id) ? '👣' : x.ic} ${x.n}</span>`).join('')}
   <span class="hchip">📜 이야기 ${gotP}/${np.length}</span></div>
   <div class="hud-r"><div class="prog-pill" aria-label="탐험 진행률 ${pr}%"><b style="width:${pr}%"></b><span>탐험 ${pr}%</span></div>
-  <button class="hbtn" data-act="notebook">📖 수첩 ${s.l1.found.length}/${D.dex.length}</button><button class="hbtn" data-act="lost">❓ 도움말</button>
+  <button class="hbtn" data-act="notebook">📖 수첩 ${s.l1.found.length}/${D.dex.length}</button><button class="hbtn" data-act="lost">❓ 어떻게 해요?</button>${window.Games && Games.on() && Object.keys(GAME_INFO).some(id => Games.found(id)) ? '<button class="hbtn" data-act="gamesMenu">🎮 미니게임</button>' : ''}
   ${V.l1Ready(s, LV()) ? `<button class="hbtn go" data-act="l1wrap">${V.l1(s, LV()) ? '1차시 완료 ✓' : '탐험 정리하기 ▶'}</button>` : ''}</div>`;
 }
 A.lost = () => {
@@ -254,6 +259,7 @@ function controlsHelp() {
 function interact() {
   if (!near) return; SFX.play('click');
   if (near.kind === 'secret') { SECRET.on = false; ['kingfisher', 'dragonfly'].forEach(id => addFound(id, true)); SFX.play('ok'); modal(`<div class="center"><div class="row center">${aniHTML(find('dex', 'kingfisher'), 90)}${aniHTML(find('dex', 'dragonfly'), 90)}</div><h2>숨은 관찰 지점 발견!</h2><p>물총새와 잠자리를 관찰해 탐험 수첩에 적었어요. 잠자리가 많다는 건 물이 깨끗하다는 신호예요.</p><button class="btn green" data-act="close">계속 탐험하기</button></div>`); hud(); return; }
+  if (near.kind === 'game') { Games.markFound(near.g.id); go(near.g.id); return; }
   if (near.kind === 'goral') { addFound('goral', true); st().l1.acts.forest = true; Store.save(); hud(); modal(`<div class="center">${aniHTML(find('dex', 'goral'), 120)}<h2>산양을 만났어요!</h2><p class="ok">조용히 다가간 덕분에 산양이 놀라지 않았어요. ${find('dex', 'goral').f}</p><button class="btn green" data-act="close">탐험 계속하기</button></div>`); return; }
   const s = near.s; ({ wetland: telescope, forest: forestAct, habitat: observe, fence: route, tower: message })[s.id](s);
 }
@@ -272,19 +278,28 @@ function telescope(s) {
   ${SCOPE.map((t, i) => `<div class="tgt" id="tg${i}" style="left:${t.x}%;top:${t.y}%">${aniHTML(find('dex', t.id), t.s)}</div>`).join('')}
   <div class="reeds" aria-hidden="true"></div><div class="lens" id="lens"></div><div class="focus" id="focus"><i></i></div><div class="flash" id="flash"></div></div>
   <div class="row"><button class="btn green big" id="shoot" data-act="shoot" disabled>📸 찰칵!</button><p class="tip" style="flex:1">👆 손가락으로 망원경을 움직여 동물에 렌즈를 맞추고 잠시 기다려요. 초점 게이지가 차면 촬영해요. 동물이 수풀 뒤로 숨으면 기다려 줘요. (두루미 + 다른 생물 2종)</p></div>
+  <p class="need-shot">🎯 꼭 찍을 것: <b>두루미</b> + 다른 새 2종 · ⌨️ 방향키/WASD 조준 · Space/F 촬영 · 👆 손가락으로 조준 + 📸 버튼</p>
   <div id="scopeInfo"></div><div id="scopeList" class="chips">${scopeList()}</div><div class="row end"><button class="btn white" data-act="close">닫기</button></div>`, 'wide');
-  const sc = $('#scope'); scope = { lx: 50, ly: 50, focus: 0, target: -1, t0: performance.now() };
+  const sc = $('#scope'); scope = { lx: 50, ly: 50, focus: 0, target: -1, t0: performance.now(), lastShot: performance.now(), wasReady: false };
+  // 키보드: 방향키·WASD로 조준, Space·F로 촬영 / 촬영 버튼은 손가락을 대는 순간 찍혀서 조준과 동시에 누를 수 있어요
+  Life.on(window, 'keydown', e => { if (!$('#scope')) return; const k = e.key.toLowerCase(); if (k === ' ' || k === 'f') { e.preventDefault(); e.stopPropagation(); A.shoot(); } }, true);
+  Life.on($('#shoot'), 'pointerdown', e => { e.preventDefault(); A.shoot(); });
   const setP = e => { const r = sc.getBoundingClientRect(); scope.lx = clamp((e.clientX - r.left) / r.width * 100, 0, 100); scope.ly = clamp((e.clientY - r.top) / r.height * 100, 0, 100); };
   Life.on(sc, 'pointermove', setP); Life.on(sc, 'pointerdown', setP);
   let last = performance.now();
   const tick = now => { if (!$('#scope')) { scope = null; return; } const dt = Math.min(.05, (now - last) / 1000); last = now; const tt = (now - scope.t0) / 1000;
-    sc.style.setProperty('--lx', scope.lx + '%'); sc.style.setProperty('--ly', scope.ly + '%');
+    const kv = Input.vec(); if (kv.x || kv.y) { scope.lx = clamp(scope.lx + kv.x * dt * 45, 0, 100); scope.ly = clamp(scope.ly + kv.y * dt * 45, 0, 100); }
+    const assist = (now - scope.lastShot) / 1000 > 25;   // 25초 넘게 못 찍으면 조준 보조
+    const slow = Math.min(1, .45 + tt / 60);               // 처음에는 새가 천천히 움직여요
+    sc.style.setProperty('--lx', scope.lx + '%'); sc.style.setProperty('--ly', scope.ly + '%'); sc.classList.toggle('assist', assist);
     let best = -1, bd = 1e9; const r = sc.getBoundingClientRect();
-    SCOPE.forEach((t, i) => { const [a, b] = t.path, k = (Math.sin(tt * t.sp * 6 + i) + 1) / 2, x = a[0] + (b[0] - a[0]) * k, y = a[1] + (b[1] - a[1]) * k;
+    SCOPE.forEach((t, i) => { const [a, b] = t.path, k = (Math.sin(tt * t.sp * 6 * slow + i) + 1) / 2, x = a[0] + (b[0] - a[0]) * k, y = a[1] + (b[1] - a[1]) * k;
       const hid = (tt + i * 1.7) % (t.hide[0] + t.hide[1]) > t.hide[0]; const el = $('#tg' + i); el.style.left = x + '%'; el.style.top = y + '%'; el.classList.toggle('hid', hid); el.classList.toggle('got', has(t.id));
-      const d = Math.hypot((x - scope.lx) / 100 * r.width, (y - 4 - scope.ly) / 100 * r.height); if (!hid && d < 70 && d < bd) { bd = d; best = i; } });
-    if (best >= 0 && best === scope.target) scope.focus = Math.min(100, scope.focus + dt * 70); else { scope.target = best; scope.focus = Math.max(0, scope.focus - dt * 120); }
-    $('#focus i').style.width = scope.focus + '%'; $('#focus').classList.toggle('ready', scope.focus >= 100); $('#shoot').disabled = scope.focus < 100;
+      const d = Math.hypot((x - scope.lx) / 100 * r.width, (y - 4 - scope.ly) / 100 * r.height); if (!hid && d < (assist ? 120 : 75) && d < bd) { bd = d; best = i; }
+      if (assist && !hid && t.id === 'crane' && !has('crane') && d < 160) { scope.lx += (x - scope.lx) * dt * 1.5; scope.ly += (y - 4 - scope.ly) * dt * 1.5; } });
+    if (best >= 0 && best === scope.target) scope.focus = Math.min(100, scope.focus + dt * (assist ? 110 : 80)); else { scope.target = best; scope.focus = Math.max(0, scope.focus - dt * 120); }
+    const ready = scope.focus >= 100; if (ready && !scope.wasReady) SFX.play('pick'); scope.wasReady = ready;   // 촬영 가능: 조준점이 초록색 + 효과음
+    $('#focus i').style.width = scope.focus + '%'; $('#focus').classList.toggle('ready', ready); sc.classList.toggle('ready', ready); $('#shoot').disabled = !ready;
     Life.raf(tick); };
   Life.raf(tick);
 }
@@ -292,9 +307,9 @@ function scopeList() { return SCOPE.map(t => { const d = find('dex', t.id); retu
 A.shoot = () => {
   if (!scope || scope.focus < 100 || scope.target < 0) return;
   const t = SCOPE[scope.target], d = find('dex', t.id), first = !has(t.id);
-  SFX.play('shutter'); const f = $('#flash'); f.classList.remove('on'); void f.offsetWidth; f.classList.add('on'); scope.focus = 0;
+  SFX.play('shutter'); const f = $('#flash'); f.classList.remove('on'); void f.offsetWidth; f.classList.add('on'); scope.focus = 0; scope.lastShot = performance.now();
   if (first) addFound(t.id, true);
-  $('#scopeInfo').innerHTML = `<div class="photo ${first ? 'new' : ''}">${aniHTML(d, 90)}<div><b class="jua">${first ? '📖 도감에 새로 등록!' : '📷 다시 찍었어요'} ${d.n}</b><p>${d.f}</p></div></div>`;
+  $('#scopeInfo').innerHTML = `<div class="photo pcard ${first ? 'new' : ''}">${aniHTML(d, 90)}<div><b class="jua">${first ? '📖 도감에 새로 등록!' : '📷 다시 찍었어요'} ${d.n}</b><p>${d.f}</p></div></div>`;
   $('#scopeList').innerHTML = scopeList();
   if (has('crane') && SCOPE.filter(x => has(x.id)).length >= 3 && !done('wetland')) { st().l1.acts.wetland = true; Store.save(); hud(); SFX.play('ok'); toast('💧 습지 관찰 완료! 더 찍어 봐도 좋아요.'); }
 };
@@ -389,6 +404,7 @@ A.saveMsg = () => { st().l1.myMsg = ($('#mymsg').value || '').slice(0, 40); Stor
 A.notebook = () => {
   const s = st();
   modal(`<h2>📖 탐험 수첩 · 생태 도감</h2><p class="sub">필수 ${D.dex.filter(x => x.req && has(x.id)).length}/${D.dex.filter(x => x.req).length} · 선택 ${D.dex.filter(x => !x.req && has(x.id)).length}/${D.dex.filter(x => !x.req).length}</p>
+  ${(g => Object.keys(g).some(k => g[k].badge) ? `<div class="chips">${g.crane && g.crane.badge ? '<span class="chip on">🏅🦢 두루미 여행 배지</span>' : ''}${g.bridge && g.bridge.badge ? '<span class="chip on">🏅🌉 마음의 다리 배지</span>' : ''}</div>` : '')(s.l1.games || {})}
   <div class="dex">${D.dex.map(x => { const ok = has(x.id), sp = find('spots', x.spot);
     return `<div class="dexc ${ok ? 'on' : ''}"><div class="dic">${ok ? aniHTML(x, 52) : '❔'}</div><div><b>${ok || x.req ? x.n : '???'}</b> <span class="tag ${x.req ? 'req' : ''}">${x.req ? '필수' : '선택'}</span> <span class="tag">${x.kind === 'peace' ? '🕊️ 평화' : '🌱 생명'}</span>
     <small>📍 ${sp.n}</small><p>${ok ? x.f : x.req ? '아직 발견하지 못했어요.' : '어딘가에 숨어 있어요.'}</p></div></div>`; }).join('')}</div>

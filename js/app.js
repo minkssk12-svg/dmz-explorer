@@ -108,7 +108,7 @@ Screens.start = {
         <div class="login-g"><div><label class="l">우리 반</label><div class="chips">${C.CLASSES.map(n => `<button class="chip ${selCls === n ? 'on' : ''}" data-act="pickCls" data-v="${n}">${n}반</button>`).join('')}</div>
         <label class="l" for="nick">별명 <small>(실제 이름은 적지 않아요)</small></label><input id="nick" maxlength="8" placeholder="예: 두루미대원" autocomplete="off">
         ${needJoin ? `<label class="l" for="joinc">학급 입장 코드 <small>(선생님이 알려 줘요)</small></label><input id="joinc" maxlength="8" inputmode="numeric" autocomplete="off" value="${esc(Sync.join(selCls))}">` : ''}</div>
-        <div><label class="l">내 탐험가</label><div class="chips">${['boy', 'girl'].map(h => `<button class="chip hero-pick ${heroPick === h ? 'on' : ''}" data-act="pickHero" data-v="${h}"><span class="heroface ${h}"></span>${h === 'boy' ? '탐험가 1' : '탐험가 2'}</button>`).join('')}</div>
+        <div><label class="l">내 탐험가</label><div class="chips">${['boy', 'girl'].map(h => `<button class="chip hero-pick ${heroPick === h ? 'on' : ''}" data-act="pickHero" data-v="${h}"><span class="heroface ${h}"></span>${h === 'boy' ? '남자' : '여자'}</button>`).join('')}</div>
         <label class="l">내 번호 <b class="jua" id="noLabel">${pickNo}번</b></label>${wheelHTML()}<p class="tip">위아래로 밀어서 골라요</p></div></div>
         <button class="btn green wide" data-act="login">탐험 시작! ▶</button></div>`}
       <p class="note">🧭 이 앱은 <b>가상 탐험</b>이에요. 실제 DMZ는 허가 없이 들어갈 수 없는 곳이니 꼭 안전한 길로만 다녀요.</p>
@@ -198,4 +198,12 @@ Sync.on(t => {
   if (Store.st && !Store.st.demo) Sync.push(Store.st);
   if (Sync.mode === 'server' && !document.body.classList.contains('play')) render();
 })();
+})();
+
+/* v6: 한동안 아무것도 누르지 않으면 다음에 할 버튼을 반짝여 알려 줘요 */
+(function () {
+  let idle = 0; const reset = () => { idle = 0; document.querySelectorAll('.nudge').forEach(e => e.classList.remove('nudge')); };
+  ['pointerdown', 'keydown'].forEach(ev => document.addEventListener(ev, reset, true));
+  setInterval(() => { idle++; if (idle !== 25 || $('#modal').innerHTML || document.body.classList.contains('play')) return;
+    const app = $('#app'); if (!app) return; const c = [...app.querySelectorAll('[data-next], .btn.green:not([disabled])')].find(e => e.offsetParent && e.getBoundingClientRect().bottom > 0); if (c) c.classList.add('nudge'); }, 1000);
 })();

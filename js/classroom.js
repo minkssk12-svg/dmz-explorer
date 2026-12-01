@@ -85,6 +85,7 @@ const gauge = (ic, n, v, max, col, txt) => `<div class="gauge"><div class="gl"><
 function rolesHTML(pr) { return `<div class="roles">${Object.entries(D.roles).map(([k, r]) => { const x = pr.roles[k]; return `<div class="rolec ${x.ok ? 'done' : ''}">${r.ic} <b class="jua">${r.n}</b><div class="mini-bar"><b style="width:${x.ratio * 100}%"></b></div><small>${x.assigned ? `완료 ${x.done}/${x.need}명 (배정 ${x.assigned}명)` : x.cover ? '선생님이 공동 활동을 확인했어요' : '⚠️ 맡은 친구가 없어요 (선생님께 알려요)'} ${x.ok ? '✅' : ''}</small></div>`; }).join('')}</div>`; }
 window.uiGauge = gauge; window.classScene = scene; window.rolesHTML = rolesHTML;
 
+A.projHelp = () => modal(`<h2>❓ 우리 반 DMZ는 어떻게 봐요?</h2><div class="helpflow"><div class="hstep"><span>📮</span><p>친구들이 제출한 미션 결과가 모여요</p></div><i>→</i><div class="hstep"><span>🧩</span><p>4가지 역할(생명·생태·안전·평화)이 모두 채워져야 해요</p></div><i>→</i><div class="hstep"><span>🌄</span><p>목표를 이루면 DMZ 풍경이 바뀌어요</p></div></div><p class="tip">💡 점수 경쟁이 아니라 우리 반이 함께 이루는 목표예요.</p><div class="row end"><button class="btn green" data-act="close">알겠어요</button></div>`);
 Screens.project = {
   async render(root) {
     Assets.prefetch(['restoreBefore', 'restoreAfter', 'ending']);
@@ -92,7 +93,7 @@ Screens.project = {
     const draw = async () => {
       const list = s.demo ? { [s.no]: summary(s) } : await ClassData.load(s.cls); if (location.hash.slice(1) !== 'project') return;
       const pr = progress(s.cls, list);
-      root.innerHTML = `<div class="head"><div><span class="lesson">3차시 · 학급 공동 수호 작전</span><h1 class="title">${s.demo ? '시연' : s.cls + '반'}이 함께 지키는 DMZ</h1><p class="sub">순위는 없어요. 서로 다른 임무의 로봇이 모여야 DMZ가 다시 살아나요.</p></div>${Sync.mode === 'server' ? '<span class="badge">🟢 8초마다 새로 고침</span>' : ''}</div>
+      root.innerHTML = `<div class="head"><div><span class="lesson"><button class="btn white sm" data-act="projHelp" style="float:right">❓ 어떻게 해요?</button>3차시 · 학급 공동 수호 작전</span><h1 class="title">${s.demo ? '시연' : s.cls + '반'}이 함께 지키는 DMZ</h1><p class="sub">순위는 없어요. 서로 다른 임무의 로봇이 모여야 DMZ가 다시 살아나요.</p></div>${Sync.mode === 'server' ? '<span class="badge">🟢 8초마다 새로 고침</span>' : ''}</div>
       ${pr.complete ? '<div class="done-banner">🎉 “우리 반이 지킨 DMZ” 완성! 네 임무가 모두 힘을 합쳤어요! <button class="btn white sm" data-act="ending">엔딩 보기</button></div>' : ''}
       ${Sync.mode !== 'server' ? `<div class="infobox">💾 <b>기기 저장 모드</b>: 이 기기에 모인 결과만 보여요. 실시간 연동이 아니에요. 제출한 뒤 <b>결과 코드</b>를 선생님께 보내면 전자칠판에서 우리 반 결과가 모여요.</div>` : ''}
       <div class="proj"><div class="scene">${scene(pr)}</div>
